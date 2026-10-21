@@ -4,6 +4,8 @@ import axios from 'axios';
 // or fallback to VITE_API_BASE_URL if set in production.
 const baseURL = import.meta.env.VITE_API_BASE_URL || '/api';
 
+let authToken = null;
+
 export const apiClient = axios.create({
   baseURL,
   timeout: 10000,
@@ -13,17 +15,37 @@ export const apiClient = axios.create({
   }
 });
 
-// Request Interceptor: Attach request start time for latency calculation & token placeholder
+/**
+ * Configure or clear the Bearer token on the shared API client.
+ * @param {string | null} token - JWT access token, or null/empty to clear
+ */
+export const setAuthToken = (token) => {
+  if (typeof token === 'string' && token.trim().length > 0) {
+    authToken = token.trim();
+    apiClient.defaults.headers.common.Authorization = `Bearer ${authToken}`;
+  } else {
+    authToken = null;
+    delete apiClient.defaults.headers.common.Authorization;
+  }
+};
+
+/**
+ * Clear the configured Bearer token from the shared API client.
+ */
+export const clearAuthToken = () => {
+  setAuthToken(null);
+};
+
+// Request Interceptor: Attach request start time for latency calculation and Bearer token
 apiClient.interceptors.request.use(
   (config) => {
     config.metadata = { startTime: new Date().getTime() };
-    
-    // JWT token placeholder for subsequent auth phases
-    const token = localStorage.getItem('transitops_token');
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
+
+    if (authToken && !config.headers?.Authorization) {
+      config.headers = config.headers || {};
+      config.headers.Authorization = `Bearer ${authToken}`;
     }
-    
+
     return config;
   },
   (error) => {
@@ -31,7 +53,7 @@ apiClient.interceptors.request.use(
   }
 );
 
-// Response Interceptor: Calculate latency and handle global errors
+// Response Interceptor: Calculate latency and normalize API errors
 apiClient.interceptors.response.use(
   (response) => {
     if (response.config?.metadata) {
@@ -41,7 +63,11 @@ apiClient.interceptors.response.use(
   },
   (error) => {
     const errorDetails = {
-      message: error.response?.data?.error?.message || error.message || 'Network Error',
+      message:
+        error.response?.data?.error?.message ||
+        error.response?.data?.message ||
+        error.message ||
+        'Network Error',
       status: error.response?.status || 0,
       code: error.response?.data?.error?.code || error.code || 'UNKNOWN_ERROR',
       isNetworkError: !error.response
@@ -51,4 +77,3 @@ apiClient.interceptors.response.use(
 );
 
 export default apiClient;
-
