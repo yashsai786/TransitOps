@@ -3,6 +3,7 @@ import { HealthProvider } from './context/HealthContext.jsx';
 import { AuthProvider } from './context/AuthContext.jsx';
 import { MainLayout } from './layouts/MainLayout.jsx';
 import { HomePage } from './pages/HomePage.jsx';
+import { LoginPage } from './pages/LoginPage.jsx';
 import { NotFoundPage } from './pages/NotFoundPage.jsx';
 
 function App() {
@@ -10,12 +11,25 @@ function App() {
     <HealthProvider>
       <AuthProvider>
         <Router>
-          <MainLayout>
-            <Routes>
-              <Route path="/" element={<HomePage />} />
-              <Route path="*" element={<NotFoundPage />} />
-            </Routes>
-          </MainLayout>
+          <Routes>
+            <Route path="/login" element={<LoginPage />} />
+            <Route
+              path="/"
+              element={
+                <MainLayout>
+                  <HomePage />
+                </MainLayout>
+              }
+            />
+            <Route
+              path="*"
+              element={
+                <MainLayout>
+                  <NotFoundPage />
+                </MainLayout>
+              }
+            />
+          </Routes>
         </Router>
       </AuthProvider>
     </HealthProvider>
@@ -23,4 +37,3 @@ function App() {
 }
 
 export default App;
-
