@@ -1,4 +1,4 @@
-import apiClient, { setAuthToken, clearAuthToken } from './api.js';
+import apiClient, { setAuthToken, clearAuthToken, removeStoredToken } from './api.js';
 
 /**
  * Normalize unexpected client-side errors into the standard API error shape.
@@ -110,6 +110,7 @@ export const logout = async () => {
     throw normalizeAuthError(error);
   } finally {
     clearAuthToken();
+    removeStoredToken();
   }
 };
 

@@ -10,8 +10,8 @@ import { NotFoundPage } from './pages/NotFoundPage.jsx';
 function App() {
   return (
     <HealthProvider>
-      <AuthProvider>
-        <Router>
+      <Router>
+        <AuthProvider>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
@@ -32,8 +32,8 @@ function App() {
               }
             />
           </Routes>
-        </Router>
-      </AuthProvider>
+        </AuthProvider>
+      </Router>
     </HealthProvider>
   );
 }

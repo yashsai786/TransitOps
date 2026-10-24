@@ -11,6 +11,14 @@ const mapAuthErrorMessage = (error) => {
     return null;
   }
 
+  if (error.code === 'SESSION_RESTORE_UNAVAILABLE') {
+    return null;
+  }
+
+  if (error.code === 'SESSION_EXPIRED' || error.code === 'TOKEN_EXPIRED') {
+    return 'Your session has expired. Please sign in again.';
+  }
+
   if (error.isNetworkError || error.status === 0 || error.status >= 500) {
     return 'Authentication service is currently unavailable. Please try again shortly.';
   }

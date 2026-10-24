@@ -4,7 +4,45 @@ import axios from 'axios';
 // or fallback to VITE_API_BASE_URL if set in production.
 const baseURL = import.meta.env.VITE_API_BASE_URL || '/api';
 
+/**
+ * Storage key for persisted JWT access token.
+ * Note: Storing JWTs in localStorage carries XSS exposure risks;
+ * always sanitize rendered content and enforce authorization server-side.
+ */
+export const AUTH_TOKEN_STORAGE_KEY = 'transitops_token';
+
 let authToken = null;
+let onUnauthorizedHandler = null;
+let onForbiddenHandler = null;
+
+export const getStoredToken = () => {
+  try {
+    const value = window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+    return value && value.trim().length > 0 ? value.trim() : null;
+  } catch {
+    return null;
+  }
+};
+
+export const saveStoredToken = (token) => {
+  try {
+    if (typeof token === 'string' && token.trim().length > 0) {
+      window.localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token.trim());
+    } else {
+      window.localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota or privacy-mode errors
+  }
+};
+
+export const removeStoredToken = () => {
+  try {
+    window.localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+  } catch {
+    // Ignore storage access errors
+  }
+};
 
 export const apiClient = axios.create({
   baseURL,
@@ -36,6 +74,20 @@ export const clearAuthToken = () => {
   setAuthToken(null);
 };
 
+/**
+ * Register centralized 401/403 session callbacks from AuthContext.
+ * Prevents duplicate interceptors while allowing reactive state cleanup and navigation.
+ */
+export const registerAuthHandlers = ({ onUnauthorized, onForbidden } = {}) => {
+  onUnauthorizedHandler = typeof onUnauthorized === 'function' ? onUnauthorized : null;
+  onForbiddenHandler = typeof onForbidden === 'function' ? onForbidden : null;
+
+  return () => {
+    onUnauthorizedHandler = null;
+    onForbiddenHandler = null;
+  };
+};
+
 // Request Interceptor: Attach request start time for latency calculation and Bearer token
 apiClient.interceptors.request.use(
   (config) => {
@@ -53,7 +105,7 @@ apiClient.interceptors.request.use(
   }
 );
 
-// Response Interceptor: Calculate latency and normalize API errors
+// Response Interceptor: Calculate latency, normalize API errors, and handle 401/403 lifecycle
 apiClient.interceptors.response.use(
   (response) => {
     if (response.config?.metadata) {
@@ -62,16 +114,41 @@ apiClient.interceptors.response.use(
     return response;
   },
   (error) => {
+    const status = error.response?.status || 0;
+    const code = error.response?.data?.error?.code || error.code || 'UNKNOWN_ERROR';
+    const requestUrl = error.config?.url || '';
+
     const errorDetails = {
       message:
         error.response?.data?.error?.message ||
         error.response?.data?.message ||
         error.message ||
         'Network Error',
-      status: error.response?.status || 0,
-      code: error.response?.data?.error?.code || error.code || 'UNKNOWN_ERROR',
+      status,
+      code,
       isNetworkError: !error.response
     };
+
+    const isAuthCredentialRequest =
+      requestUrl.includes('/auth/login') ||
+      requestUrl.includes('/auth/register') ||
+      requestUrl.includes('/auth/logout');
+    const isPublicHealthRequest = requestUrl.includes('/health');
+
+    if (!isAuthCredentialRequest && !isPublicHealthRequest) {
+      if (status === 401 || (status === 403 && code === 'ACCOUNT_DEACTIVATED')) {
+        clearAuthToken();
+        removeStoredToken();
+        if (onUnauthorizedHandler) {
+          onUnauthorizedHandler(errorDetails);
+        }
+      } else if (status === 403) {
+        if (onForbiddenHandler) {
+          onForbiddenHandler(errorDetails);
+        }
+      }
+    }
+
     return Promise.reject(errorDetails);
   }
 );
