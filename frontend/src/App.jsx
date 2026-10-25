@@ -1,10 +1,14 @@
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import { HealthProvider } from './context/HealthContext.jsx';
 import { AuthProvider } from './context/AuthContext.jsx';
+import { ProtectedRoute } from './components/ProtectedRoute.jsx';
+import { PermissionRoute } from './components/PermissionRoute.jsx';
+import { PublicRoute } from './components/PublicRoute.jsx';
 import { MainLayout } from './layouts/MainLayout.jsx';
 import { HomePage } from './pages/HomePage.jsx';
 import { LoginPage } from './pages/LoginPage.jsx';
 import { RegisterPage } from './pages/RegisterPage.jsx';
+import { AccessDeniedPage } from './pages/AccessDeniedPage.jsx';
 import { NotFoundPage } from './pages/NotFoundPage.jsx';
 
 function App() {
@@ -13,24 +17,41 @@ function App() {
       <Router>
         <AuthProvider>
           <Routes>
-            <Route path="/login" element={<LoginPage />} />
-            <Route path="/register" element={<RegisterPage />} />
-            <Route
-              path="/"
-              element={
-                <MainLayout>
-                  <HomePage />
-                </MainLayout>
-              }
-            />
-            <Route
-              path="*"
-              element={
-                <MainLayout>
-                  <NotFoundPage />
-                </MainLayout>
-              }
-            />
+            {/* Public-only authentication routes */}
+            <Route element={<PublicRoute />}>
+              <Route path="/login" element={<LoginPage />} />
+              <Route path="/register" element={<RegisterPage />} />
+            </Route>
+
+            {/* Protected operational routes */}
+            <Route element={<ProtectedRoute />}>
+              <Route
+                path="/"
+                element={
+                  <PermissionRoute requiredPermissions={['dashboard:read']}>
+                    <MainLayout>
+                      <HomePage />
+                    </MainLayout>
+                  </PermissionRoute>
+                }
+              />
+              <Route
+                path="/access-denied"
+                element={
+                  <MainLayout>
+                    <AccessDeniedPage />
+                  </MainLayout>
+                }
+              />
+              <Route
+                path="*"
+                element={
+                  <MainLayout>
+                    <NotFoundPage />
+                  </MainLayout>
+                }
+              />
+            </Route>
           </Routes>
         </AuthProvider>
       </Router>

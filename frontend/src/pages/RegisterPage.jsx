@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { User, Mail, Lock, Eye, EyeOff, AlertCircle, CheckCircle2, Loader2, ArrowRight } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth.js';
 import { AuthLayout } from '../layouts/AuthLayout.jsx';
+import { getAuthorizedLandingPath } from '../utils/permissions.js';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -149,15 +150,16 @@ export const RegisterPage = () => {
     setIsSubmitting(true);
 
     try {
-      await register({
+      const authResult = await register({
         name: name.trim(),
         email: email.trim(),
         password
       });
 
+      const targetPath = getAuthorizedLandingPath(authResult?.permissions);
       setSuccessMessage('Account created successfully. Redirecting to operations dashboard...');
       redirectTimerRef.current = setTimeout(() => {
-        navigate('/', { replace: true });
+        navigate(targetPath, { replace: true });
       }, 600);
     } catch (err) {
       setSubmitError(mapRegisterErrorMessage(err));

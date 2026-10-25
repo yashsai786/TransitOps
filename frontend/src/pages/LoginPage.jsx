@@ -1,8 +1,9 @@
 import { useState, useRef } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { Mail, Lock, Eye, EyeOff, AlertCircle, Loader2, ArrowRight } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth.js';
 import { AuthLayout } from '../layouts/AuthLayout.jsx';
+import { getAuthorizedLandingPath, hasPermission } from '../utils/permissions.js';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -40,6 +41,7 @@ const mapAuthErrorMessage = (error) => {
 
 export const LoginPage = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const { login, isLoading, error, clearError } = useAuth();
 
   const [email, setEmail] = useState('');
@@ -111,11 +113,24 @@ export const LoginPage = () => {
     setIsSubmitting(true);
 
     try {
-      await login({
+      const authResult = await login({
         email: email.trim(),
         password
       });
-      navigate('/', { replace: true });
+      const fromLocation = location.state?.from;
+      const requestedPath =
+        fromLocation?.pathname &&
+        fromLocation.pathname !== '/login' &&
+        fromLocation.pathname !== '/register' &&
+        fromLocation.pathname !== '/access-denied'
+          ? `${fromLocation.pathname}${fromLocation.search || ''}${fromLocation.hash || ''}`
+          : null;
+      const fallbackPath = getAuthorizedLandingPath(authResult?.permissions);
+      const targetPath =
+        requestedPath && (requestedPath !== '/' || hasPermission(authResult?.permissions, 'dashboard:read'))
+          ? requestedPath
+          : fallbackPath;
+      navigate(targetPath, { replace: true });
     } catch (err) {
       setSubmitError(mapAuthErrorMessage(err));
     } finally {
