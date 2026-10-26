@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useHealth } from '../hooks/useHealth.js';
 import { StatusBadge } from '../components/StatusBadge.jsx';
+import { PermissionGuard } from '../components/PermissionGuard.jsx';
 
 export const HomePage = () => {
   const { data, error, refetch } = useHealth();
@@ -97,21 +98,25 @@ export const HomePage = () => {
         </div>
 
         <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-slate-900 hover:bg-slate-850 text-slate-300 border border-slate-800 transition-colors cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5 text-slate-400" />
-            <span>Export CSV</span>
-          </button>
-          
-          <button
-            type="button"
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-sky-600 hover:bg-sky-500 text-white shadow-sm shadow-sky-600/30 transition-colors cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>New Dispatch</span>
-          </button>
+          <PermissionGuard anyPermissions={['reports:read', 'finance:read']}>
+            <button
+              type="button"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-slate-900 hover:bg-slate-850 text-slate-300 border border-slate-800 transition-colors cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 text-slate-400" />
+              <span>Export CSV</span>
+            </button>
+          </PermissionGuard>
+
+          <PermissionGuard anyPermissions={['trips:create', 'trips:dispatch']}>
+            <button
+              type="button"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-sky-600 hover:bg-sky-500 text-white shadow-sm shadow-sky-600/30 transition-colors cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>New Dispatch</span>
+            </button>
+          </PermissionGuard>
         </div>
       </div>
 
@@ -179,15 +184,17 @@ export const HomePage = () => {
             <p className="text-xs text-slate-400 max-w-sm mt-1.5 leading-relaxed">
               Dispatch orders will appear here once trips are scheduled. Assigned drivers and vehicles will update to &quot;On Trip&quot; automatically.
             </p>
-            <div className="mt-5 flex items-center gap-3">
-              <button
-                type="button"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-slate-800 hover:bg-slate-750 text-slate-200 border border-slate-700 transition-colors cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Create First Dispatch</span>
-              </button>
-            </div>
+            <PermissionGuard anyPermissions={['trips:create', 'trips:dispatch']}>
+              <div className="mt-5 flex items-center gap-3">
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-slate-800 hover:bg-slate-750 text-slate-200 border border-slate-700 transition-colors cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Create First Dispatch</span>
+                </button>
+              </div>
+            </PermissionGuard>
           </div>
 
           {/* Table Footer */}

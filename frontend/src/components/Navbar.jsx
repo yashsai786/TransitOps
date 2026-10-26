@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
   Truck,
@@ -8,25 +8,56 @@ import {
   Search,
   User,
   LogOut,
-  LogIn
+  LogIn,
+  ChevronDown,
+  ShieldCheck
 } from 'lucide-react';
 import { useHealth } from '../hooks/useHealth.js';
 import { useAuth } from '../hooks/useAuth.js';
 import { getAuthorizedNavItems, isNavItemActive } from '../config/navigation.js';
-import { getAuthorizedLandingPath } from '../utils/permissions.js';
+import { getAuthorizedLandingPath, getUserRole } from '../utils/permissions.js';
+
+const ROLE_LABELS = {
+  fleet_manager: 'Fleet Manager',
+  dispatcher: 'Dispatcher',
+  safety_officer: 'Safety Officer',
+  financial_analyst: 'Financial Analyst'
+};
 
 const formatRoleLabel = (role) => {
-  if (!role || typeof role !== 'string') {
+  const normalized = typeof role === 'string'
+    ? role.trim().toLowerCase()
+    : getUserRole({ role }) || '';
+
+  if (!normalized) {
     return 'Operations';
   }
-  return role
+  if (ROLE_LABELS[normalized]) {
+    return ROLE_LABELS[normalized];
+  }
+  return normalized
     .split('_')
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(' ');
 };
 
+const getUserInitials = (name, email) => {
+  if (typeof name === 'string' && name.trim().length > 0) {
+    const parts = name.trim().split(/\s+/);
+    if (parts.length >= 2) {
+      return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+    }
+    return parts[0].slice(0, 2).toUpperCase();
+  }
+  if (typeof email === 'string' && email.trim().length > 0) {
+    return email.trim().charAt(0).toUpperCase();
+  }
+  return null;
+};
+
 export const Navbar = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const location = useLocation();
   const { data, error } = useHealth();
   const {
@@ -38,6 +69,9 @@ export const Navbar = () => {
     logout
   } = useAuth();
 
+  const profileDropdownRef = useRef(null);
+  const profileTriggerRef = useRef(null);
+
   const authorizedNavItems = useMemo(
     () =>
       getAuthorizedNavItems({
@@ -48,6 +82,40 @@ export const Navbar = () => {
     [isAuthenticated, isInitializing, permissions]
   );
 
+  // Close menus on route navigation
+  useEffect(() => {
+    setProfileMenuOpen(false);
+    setMobileMenuOpen(false);
+  }, [location.pathname]);
+
+  // Dismiss profile dropdown on outside click or Escape key
+  useEffect(() => {
+    if (!profileMenuOpen) {
+      return undefined;
+    }
+
+    const handlePointerDown = (event) => {
+      if (profileDropdownRef.current && !profileDropdownRef.current.contains(event.target)) {
+        setProfileMenuOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        setProfileMenuOpen(false);
+        profileTriggerRef.current?.focus();
+      }
+    };
+
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [profileMenuOpen]);
+
   const brandDestination = isAuthenticated
     ? getAuthorizedLandingPath(permissions)
     : '/login';
@@ -55,7 +123,11 @@ export const Navbar = () => {
   // Subtle system status dot (green when operational, amber when offline)
   const isOperational = !error && data?.database?.connected;
 
+  const userInitials = getUserInitials(user?.name, user?.email);
+  const userRoleLabel = formatRoleLabel(user?.role);
+
   const handleLogout = async () => {
+    setProfileMenuOpen(false);
     setMobileMenuOpen(false);
     await logout();
   };
@@ -123,7 +195,7 @@ export const Navbar = () => {
             )
           )}
 
-          {/* 3. Utility Actions & Profile */}
+          {/* 3. Utility Actions & Profile Dropdown */}
           <div className="hidden sm:flex items-center gap-3 shrink-0">
             {isAuthenticated && (
               <>
@@ -151,7 +223,7 @@ export const Navbar = () => {
               </>
             )}
 
-            {/* Authenticated User Profile & Logout */}
+            {/* Authenticated User Profile Dropdown */}
             {isInitializing ? (
               <div className="flex items-center gap-2 pl-1" aria-label="Checking session">
                 <div className="w-8 h-8 rounded-full bg-slate-800 animate-pulse border border-slate-700" />
@@ -161,29 +233,79 @@ export const Navbar = () => {
                 </div>
               </div>
             ) : isAuthenticated && user ? (
-              <div className="flex items-center gap-2.5 pl-1">
-                <div className="w-8 h-8 rounded-full bg-sky-600/20 border border-sky-500/30 flex items-center justify-center text-sky-300 text-xs font-semibold">
-                  {user.name ? user.name.charAt(0).toUpperCase() : <User className="w-4 h-4" />}
-                </div>
-                <div className="hidden xl:flex flex-col text-left">
-                  <span className="text-xs font-semibold text-slate-200 leading-none">
-                    {user.name}
-                  </span>
-                  <span className="text-[10px] text-slate-400 mt-0.5">
-                    {formatRoleLabel(user.role)}
-                  </span>
-                </div>
+              <div className="relative" ref={profileDropdownRef}>
                 <button
+                  ref={profileTriggerRef}
                   type="button"
-                  onClick={handleLogout}
-                  disabled={isLoading}
-                  title="Sign out"
-                  aria-label="Sign out"
-                  className="ml-1 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-300 hover:text-white bg-slate-900 hover:bg-slate-800 border border-slate-800 transition-colors disabled:opacity-50"
+                  onClick={() => setProfileMenuOpen((prev) => !prev)}
+                  aria-haspopup="menu"
+                  aria-expanded={profileMenuOpen}
+                  aria-controls="user-profile-menu"
+                  className="flex items-center gap-2.5 px-2 py-1 rounded-xl hover:bg-slate-900 border border-transparent hover:border-slate-800 transition-colors focus:outline-none focus:ring-2 focus:ring-sky-500/40"
                 >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span className="hidden md:inline">Logout</span>
+                  <div className="w-8 h-8 rounded-full bg-sky-600/20 border border-sky-500/30 flex items-center justify-center text-sky-300 text-xs font-semibold shrink-0">
+                    {userInitials || <User className="w-4 h-4" />}
+                  </div>
+                  <div className="hidden xl:flex flex-col text-left">
+                    <span className="text-xs font-semibold text-slate-200 leading-none">
+                      {user.name}
+                    </span>
+                    <span className="text-[10px] text-slate-400 mt-1 leading-none">
+                      {userRoleLabel}
+                    </span>
+                  </div>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-150 ${
+                      profileMenuOpen ? 'rotate-180 text-slate-200' : ''
+                    }`}
+                  />
                 </button>
+
+                {profileMenuOpen && (
+                  <div
+                    id="user-profile-menu"
+                    role="menu"
+                    aria-label="Account menu"
+                    className="absolute right-0 mt-2 w-64 rounded-xl bg-slate-900 border border-slate-800 shadow-2xl py-2 z-50"
+                  >
+                    {/* User Identity Summary */}
+                    <div className="px-4 py-3 border-b border-slate-800/80 space-y-2">
+                      <div className="flex items-center gap-3">
+                        <div className="w-9 h-9 rounded-full bg-sky-600/20 border border-sky-500/30 flex items-center justify-center text-sky-300 text-xs font-semibold shrink-0">
+                          {userInitials || <User className="w-4 h-4" />}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-semibold text-white truncate">
+                            {user.name}
+                          </p>
+                          {user.email && (
+                            <p className="text-[11px] text-slate-400 truncate mt-0.5">
+                              {user.email}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-sky-500/10 border border-sky-500/25 text-sky-300 text-[10px] font-medium">
+                        <ShieldCheck className="w-3 h-3" />
+                        <span>{userRoleLabel}</span>
+                      </div>
+                    </div>
+
+                    {/* Actions */}
+                    <div className="pt-1.5 px-1.5">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={handleLogout}
+                        disabled={isLoading}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-rose-300 hover:text-rose-200 hover:bg-rose-500/10 transition-colors focus:outline-none focus:bg-rose-500/10 disabled:opacity-50"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        <span>{isLoading ? 'Signing out...' : 'Sign out'}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
               <Link
@@ -246,26 +368,29 @@ export const Navbar = () => {
           )}
 
           {!isInitializing && (
-            <div className="pt-3 mt-3 border-t border-slate-800 flex items-center justify-between px-1">
+            <div className="pt-3 mt-3 border-t border-slate-800 flex items-center justify-between gap-3 px-1">
               {isAuthenticated && user ? (
                 <>
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-full bg-sky-600/20 border border-sky-500/30 flex items-center justify-center text-sky-300 text-xs font-semibold">
-                      {user.name ? user.name.charAt(0).toUpperCase() : <User className="w-4 h-4" />}
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-full bg-sky-600/20 border border-sky-500/30 flex items-center justify-center text-sky-300 text-xs font-semibold shrink-0">
+                      {userInitials || <User className="w-4 h-4" />}
                     </div>
-                    <div className="flex flex-col">
-                      <span className="text-xs font-semibold text-slate-200">{user.name}</span>
-                      <span className="text-[11px] text-slate-400">{formatRoleLabel(user.role)}</span>
+                    <div className="flex flex-col min-w-0">
+                      <span className="text-xs font-semibold text-slate-200 truncate">{user.name}</span>
+                      {user.email && (
+                        <span className="text-[11px] text-slate-400 truncate">{user.email}</span>
+                      )}
+                      <span className="text-[10px] text-sky-400 font-medium">{userRoleLabel}</span>
                     </div>
                   </div>
                   <button
                     type="button"
                     onClick={handleLogout}
                     disabled={isLoading}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-slate-200 bg-slate-900 hover:bg-slate-800 border border-slate-800 disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-rose-300 bg-slate-900 hover:bg-rose-500/10 border border-slate-800 disabled:opacity-50 shrink-0"
                   >
                     <LogOut className="w-3.5 h-3.5" />
-                    <span>Logout</span>
+                    <span>Sign out</span>
                   </button>
                 </>
               ) : (
