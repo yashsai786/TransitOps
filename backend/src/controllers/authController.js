@@ -2,18 +2,31 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
 import Role from '../models/Role.js';
-import { ROLE_DEFINITIONS } from '../config/roles.js';
+import { ROLE_DEFINITIONS, ROLES } from '../config/roles.js';
 import { getUserPermissions } from '../middleware/rbacMiddleware.js';
 import { provisionFleetManager } from '../services/roleService.js';
 
-const JWT_DEFAULT_SECRET = 'transitops_jwt_secret_key_change_in_production';
 const JWT_DEFAULT_EXPIRY = '7d';
+
+/**
+ * Retrieve JWT signing secret from environment variables without insecure hardcoded fallbacks.
+ */
+const getJwtSecret = () => {
+  const secret = process.env.JWT_SECRET?.trim();
+  if (!secret) {
+    const error = new Error('JWT_SECRET is not configured on the server.');
+    error.statusCode = 500;
+    error.code = 'SERVER_CONFIG_ERROR';
+    throw error;
+  }
+  return secret;
+};
 
 /**
  * Helper to generate signed JWT token
  */
 const generateToken = (userId, email, roleName) => {
-  const secret = process.env.JWT_SECRET || JWT_DEFAULT_SECRET;
+  const secret = getJwtSecret();
   const expiresIn = process.env.JWT_EXPIRES_IN || JWT_DEFAULT_EXPIRY;
 
   return jwt.sign(
@@ -93,14 +106,15 @@ export const register = async (req, res, next) => {
 
     // 3. Assign safe default role (dispatcher)
     // Public registration must never grant unrestricted fleet_manager privileges
-    let defaultRole = await Role.findOne({ name: 'dispatcher' });
+    let defaultRole = await Role.findOne({ name: ROLES.DISPATCHER });
 
     if (!defaultRole) {
-      // Auto-initialize safe default role if database hasn't been seeded yet
+      // Auto-initialize safe default role using centralized definition if DB hasn't been seeded yet
+      const dispatcherDef = ROLE_DEFINITIONS[ROLES.DISPATCHER];
       defaultRole = await Role.create({
-        name: 'dispatcher',
-        description: 'Standard dispatch and trip coordinator role',
-        permissions: ['trips:read', 'trips:create', 'vehicles:read', 'drivers:read']
+        name: dispatcherDef.name,
+        description: dispatcherDef.description,
+        permissions: dispatcherDef.permissions
       });
     }
 
@@ -199,7 +213,16 @@ export const login = async (req, res, next) => {
       });
     }
 
-    const roleName = user.role?.name || 'dispatcher';
+    const roleName = user.role?.name;
+    if (!roleName) {
+      return res.status(403).json({
+        success: false,
+        error: {
+          code: 'ROLE_NOT_ASSIGNED',
+          message: 'Your account does not have an active role assignment.'
+        }
+      });
+    }
 
     // 5. Issue JWT
     const token = generateToken(user._id, user.email, roleName);
@@ -320,20 +343,27 @@ export const provisionAdmin = async (req, res, next) => {
       data: result.user
     });
   } catch (error) {
-    if (
-      error.message.includes('Invalid administrative secret key') ||
-      error.message.includes('ADMIN_PROVISION_SECRET')
-    ) {
+    if (error.code === 'PROVISIONING_FORBIDDEN' || error.code === 'PROVISIONING_DISABLED') {
       return res.status(403).json({
         success: false,
         error: {
-          code: 'PROVISIONING_FORBIDDEN',
+          code: error.code,
           message: error.message
         }
       });
     }
 
-    if (error.message.includes('required') || error.message.includes('characters')) {
+    if (error.code === 'ALREADY_PROVISIONED' || error.code === 'EMAIL_ALREADY_EXISTS') {
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: error.code,
+          message: error.message
+        }
+      });
+    }
+
+    if (error.code === 'VALIDATION_ERROR') {
       return res.status(400).json({
         success: false,
         error: {

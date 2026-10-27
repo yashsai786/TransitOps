@@ -32,7 +32,13 @@ export const authenticateToken = async (req, res, next) => {
       });
     }
 
-    const jwtSecret = process.env.JWT_SECRET || 'transitops_jwt_secret_key_change_in_production';
+    const jwtSecret = process.env.JWT_SECRET?.trim();
+    if (!jwtSecret) {
+      const configError = new Error('Server authentication configuration is incomplete.');
+      configError.statusCode = 500;
+      configError.code = 'SERVER_CONFIG_ERROR';
+      return next(configError);
+    }
 
     let decoded;
     try {

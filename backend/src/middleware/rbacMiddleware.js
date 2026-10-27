@@ -1,5 +1,3 @@
-import { ROLE_DEFINITIONS } from '../config/roles.js';
-
 /**
  * Helper to extract the normalized role name from req.user
  * Returns lowercase role string or null
@@ -13,21 +11,16 @@ const getUserRoleName = (user) => {
 
 /**
  * Helper to resolve the user's active permissions list
- * Extracts permissions from the populated Role document or falls back
- * to the centralized definition in ROLE_DEFINITIONS.
+ * Extracts permissions strictly from the populated Role document.
+ * Never falls back to default permissions when a Role document has empty or missing permissions.
  */
 export const getUserPermissions = (user) => {
-  if (!user || !user.role) return [];
-
-  // If role document is populated with permissions array
-  if (user.role && Array.isArray(user.role.permissions) && user.role.permissions.length > 0) {
-    return user.role.permissions;
+  if (!user || !user.role || typeof user.role !== 'object') {
+    return [];
   }
 
-  // Fallback to centralized definitions by role name
-  const roleName = getUserRoleName(user);
-  if (roleName && ROLE_DEFINITIONS[roleName]) {
-    return ROLE_DEFINITIONS[roleName].permissions;
+  if (Array.isArray(user.role.permissions)) {
+    return user.role.permissions;
   }
 
   return [];
