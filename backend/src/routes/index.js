@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import healthRoutes from './healthRoutes.js';
 import authRoutes from './authRoutes.js';
+import vehicleRoutes from './vehicleRoutes.js';
 
 const apiRouter = Router();
 
@@ -9,6 +10,9 @@ apiRouter.use('/health', healthRoutes);
 
 // Authentication & Identity
 apiRouter.use('/auth', authRoutes);
+
+// Fleet Vehicle Registry
+apiRouter.use('/vehicles', vehicleRoutes);
 
 // Base API route
 apiRouter.get('/', (req, res) => {
@@ -27,6 +31,13 @@ apiRouter.get('/', (req, res) => {
         roles: 'GET /api/auth/roles',
         provisionAdmin: 'POST /api/auth/provision-admin',
         logout: 'POST /api/auth/logout'
+      },
+      vehicles: {
+        list: 'GET /api/vehicles',
+        getById: 'GET /api/vehicles/:id',
+        create: 'POST /api/vehicles',
+        update: 'PUT /api/vehicles/:id',
+        delete: 'DELETE /api/vehicles/:id'
       }
     }
   });
