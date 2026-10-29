@@ -6,6 +6,7 @@ import { PermissionRoute } from './components/PermissionRoute.jsx';
 import { PublicRoute } from './components/PublicRoute.jsx';
 import { MainLayout } from './layouts/MainLayout.jsx';
 import { HomePage } from './pages/HomePage.jsx';
+import { VehiclesPage } from './pages/VehiclesPage.jsx';
 import { LoginPage } from './pages/LoginPage.jsx';
 import { RegisterPage } from './pages/RegisterPage.jsx';
 import { AccessDeniedPage } from './pages/AccessDeniedPage.jsx';
@@ -31,6 +32,16 @@ function App() {
                   <PermissionRoute requiredPermissions={['dashboard:read']}>
                     <MainLayout>
                       <HomePage />
+                    </MainLayout>
+                  </PermissionRoute>
+                }
+              />
+              <Route
+                path="/vehicles"
+                element={
+                  <PermissionRoute anyPermissions={['vehicles:read', 'vehicles:manage']}>
+                    <MainLayout>
+                      <VehiclesPage />
                     </MainLayout>
                   </PermissionRoute>
                 }

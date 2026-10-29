@@ -30,9 +30,9 @@ export const NAV_ITEMS = [
     label: 'Vehicles',
     path: '/vehicles',
     icon: Truck,
-    requiredPermissions: ['vehicles:read'],
+    anyPermissions: ['vehicles:read', 'vehicles:manage'],
     exactMatch: false,
-    implemented: false
+    implemented: true
   },
   {
     id: 'drivers',
