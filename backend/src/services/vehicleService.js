@@ -31,10 +31,60 @@ const handlePersistenceError = (error) => {
 };
 
 /**
- * Retrieve all registered vehicles.
+ * Retrieve vehicles using server-side search, filtering, sorting, and pagination.
+ * @param {Object} queryOptions
  */
-export const getAllVehicles = async () => {
-  return Vehicle.find().sort({ createdAt: -1 }).lean();
+export const getAllVehicles = async (queryOptions = {}) => {
+  const {
+    search,
+    status,
+    type,
+    page = 1,
+    limit = 10,
+    sortBy = 'createdAt',
+    sortOrder = 'desc'
+  } = queryOptions;
+
+  const filter = {};
+
+  if (status) {
+    filter.status = status;
+  }
+
+  if (type) {
+    filter.type = type;
+  }
+
+  if (search) {
+    const searchRegex = new RegExp(search, 'i');
+    filter.$or = [
+      { registrationNumber: searchRegex },
+      { model: searchRegex }
+    ];
+  }
+
+  const direction = sortOrder === 'asc' ? 1 : -1;
+  const sort = { [sortBy]: direction, _id: direction };
+  const skip = (page - 1) * limit;
+
+  const [vehicles, totalRecords] = await Promise.all([
+    Vehicle.find(filter).sort(sort).skip(skip).limit(limit).lean(),
+    Vehicle.countDocuments(filter)
+  ]);
+
+  const totalPages = totalRecords === 0 ? 0 : Math.ceil(totalRecords / limit);
+
+  return {
+    vehicles,
+    pagination: {
+      page,
+      limit,
+      totalRecords,
+      totalPages,
+      hasNextPage: page < totalPages,
+      hasPrevPage: page > 1 && totalPages > 0
+    }
+  };
 };
 
 /**

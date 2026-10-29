@@ -11,6 +11,55 @@ export const ALLOWED_VEHICLE_TYPES = [
   'Pickup'
 ];
 
+export const ALLOWED_VEHICLE_STATUSES = [
+  'Available',
+  'On Trip',
+  'In Shop',
+  'Retired'
+];
+
+export const ALLOWED_SORT_FIELDS = [
+  'registrationNumber',
+  'model',
+  'maxLoadCapacity',
+  'odometer',
+  'acquisitionCost',
+  'createdAt',
+  'updatedAt'
+];
+
+export const ALLOWED_SORT_ORDERS = ['asc', 'desc'];
+
+const ALLOWED_QUERY_PARAMS = [
+  'search',
+  'status',
+  'type',
+  'page',
+  'limit',
+  'sortBy',
+  'sortOrder'
+];
+
+const MAX_SEARCH_LENGTH = 100;
+const DEFAULT_PAGE = 1;
+const DEFAULT_LIMIT = 10;
+const MAX_LIMIT = 100;
+
+const escapeRegExp = (value) => {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+};
+
+const parsePositiveInteger = (rawValue, fieldName) => {
+  if (typeof rawValue !== 'string' || !/^\d+$/.test(rawValue.trim())) {
+    throw new AppError(`${fieldName} must be a positive integer.`, 400, 'VALIDATION_ERROR');
+  }
+  const parsed = Number.parseInt(rawValue.trim(), 10);
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
+    throw new AppError(`${fieldName} must be a positive integer.`, 400, 'VALIDATION_ERROR');
+  }
+  return parsed;
+};
+
 const CREATE_ALLOWED_FIELDS = [
   'registrationNumber',
   'model',
@@ -242,4 +291,124 @@ export const validateUpdateVehiclePayload = (body) => {
   }
 
   return updates;
+};
+
+/**
+ * Validate and normalize query parameters for GET /api/vehicles.
+ * Prevents NoSQL operator injection, regex injection, and invalid filter/sort/pagination values.
+ * @param {Object} query
+ * @returns {Object}
+ */
+export const validateVehicleQueryParams = (query = {}) => {
+  if (!isPlainObject(query)) {
+    throw new AppError('Invalid query parameters.', 400, 'VALIDATION_ERROR');
+  }
+
+  const queryKeys = Object.keys(query);
+  const unexpectedParams = queryKeys.filter((key) => !ALLOWED_QUERY_PARAMS.includes(key));
+  if (unexpectedParams.length > 0) {
+    throw new AppError(
+      `Unsupported query parameter(s): ${unexpectedParams.join(', ')}.`,
+      400,
+      'INVALID_QUERY_PARAMETERS'
+    );
+  }
+
+  // Reject object/array query values (e.g., ?status[$ne]=Available) to block operator injection
+  for (const key of queryKeys) {
+    if (query[key] !== undefined && typeof query[key] !== 'string') {
+      throw new AppError(
+        `Query parameter "${key}" must be a plain string value.`,
+        400,
+        'INVALID_QUERY_PARAMETERS'
+      );
+    }
+  }
+
+  const options = {
+    page: DEFAULT_PAGE,
+    limit: DEFAULT_LIMIT,
+    sortBy: 'createdAt',
+    sortOrder: 'desc'
+  };
+
+  if (query.search !== undefined) {
+    const trimmedSearch = query.search.trim();
+    if (trimmedSearch.length > MAX_SEARCH_LENGTH) {
+      throw new AppError(
+        `Search query cannot exceed ${MAX_SEARCH_LENGTH} characters.`,
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    if (trimmedSearch.length > 0) {
+      options.search = escapeRegExp(trimmedSearch);
+    }
+  }
+
+  if (query.status !== undefined && query.status.trim() !== '') {
+    const trimmedStatus = query.status.trim();
+    if (!ALLOWED_VEHICLE_STATUSES.includes(trimmedStatus)) {
+      throw new AppError(
+        `Status filter must be one of: ${ALLOWED_VEHICLE_STATUSES.join(', ')}.`,
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    options.status = trimmedStatus;
+  }
+
+  if (query.type !== undefined && query.type.trim() !== '') {
+    const trimmedType = query.type.trim();
+    if (!ALLOWED_VEHICLE_TYPES.includes(trimmedType)) {
+      throw new AppError(
+        `Vehicle type filter must be one of: ${ALLOWED_VEHICLE_TYPES.join(', ')}.`,
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    options.type = trimmedType;
+  }
+
+  if (query.sortBy !== undefined && query.sortBy.trim() !== '') {
+    const trimmedSortBy = query.sortBy.trim();
+    if (!ALLOWED_SORT_FIELDS.includes(trimmedSortBy)) {
+      throw new AppError(
+        `sortBy must be one of: ${ALLOWED_SORT_FIELDS.join(', ')}.`,
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    options.sortBy = trimmedSortBy;
+  }
+
+  if (query.sortOrder !== undefined && query.sortOrder.trim() !== '') {
+    const normalizedOrder = query.sortOrder.trim().toLowerCase();
+    if (!ALLOWED_SORT_ORDERS.includes(normalizedOrder)) {
+      throw new AppError(
+        `sortOrder must be one of: ${ALLOWED_SORT_ORDERS.join(', ')}.`,
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    options.sortOrder = normalizedOrder;
+  }
+
+  if (query.page !== undefined && query.page.trim() !== '') {
+    options.page = parsePositiveInteger(query.page, 'page');
+  }
+
+  if (query.limit !== undefined && query.limit.trim() !== '') {
+    const parsedLimit = parsePositiveInteger(query.limit, 'limit');
+    if (parsedLimit > MAX_LIMIT) {
+      throw new AppError(
+        `limit cannot exceed ${MAX_LIMIT}.`,
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    options.limit = parsedLimit;
+  }
+
+  return options;
 };

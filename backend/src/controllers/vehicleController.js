@@ -2,21 +2,25 @@ import * as vehicleService from '../services/vehicleService.js';
 import {
   validateVehicleId,
   validateCreateVehiclePayload,
-  validateUpdateVehiclePayload
+  validateUpdateVehiclePayload,
+  validateVehicleQueryParams
 } from '../validators/vehicleValidator.js';
 
 /**
  * GET /api/vehicles
- * Retrieve all registered vehicles.
+ * Retrieve registered vehicles with search, filtering, sorting, and pagination.
  */
 export const getVehicles = async (req, res, next) => {
   try {
-    const vehicles = await vehicleService.getAllVehicles();
+    const queryOptions = validateVehicleQueryParams(req.query);
+    const { vehicles, pagination } = await vehicleService.getAllVehicles(queryOptions);
+
     res.status(200).json({
       success: true,
       count: vehicles.length,
       data: {
-        vehicles
+        vehicles,
+        pagination
       }
     });
   } catch (error) {
