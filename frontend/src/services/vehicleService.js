@@ -74,7 +74,70 @@ export const getVehicleById = async (id, config = {}) => {
   return response.data?.data?.vehicle || null;
 };
 
+/**
+ * Extract only permitted vehicle creation/editing fields.
+ * Never passes direct status overrides or unexpected properties.
+ */
+const buildVehicleMutationPayload = (data = {}) => {
+  const payload = {};
+
+  if (typeof data.registrationNumber === 'string') {
+    payload.registrationNumber = data.registrationNumber.trim().toUpperCase();
+  }
+  if (typeof data.model === 'string') {
+    payload.model = data.model.trim();
+  }
+  if (typeof data.type === 'string') {
+    payload.type = data.type.trim();
+  }
+  if (data.maxLoadCapacity !== undefined) {
+    payload.maxLoadCapacity = Number(data.maxLoadCapacity);
+  }
+  if (data.odometer !== undefined) {
+    payload.odometer = Number(data.odometer);
+  }
+  if (data.acquisitionCost !== undefined) {
+    payload.acquisitionCost = Number(data.acquisitionCost);
+  }
+
+  return payload;
+};
+
+/**
+ * Register a new vehicle via POST /api/vehicles.
+ * Backend assigns default Available status.
+ * @param {Object} data
+ * @returns {Promise<{ vehicle: Object, message: string }>}
+ */
+export const createVehicle = async (data) => {
+  const payload = buildVehicleMutationPayload(data);
+  const response = await apiClient.post('/vehicles', payload);
+
+  return {
+    vehicle: response.data?.data?.vehicle || null,
+    message: response.data?.message || 'Vehicle registered successfully.'
+  };
+};
+
+/**
+ * Update editable vehicle attributes via PUT /api/vehicles/:id.
+ * @param {string} id
+ * @param {Object} data
+ * @returns {Promise<{ vehicle: Object, message: string }>}
+ */
+export const updateVehicle = async (id, data) => {
+  const payload = buildVehicleMutationPayload(data);
+  const response = await apiClient.put(`/vehicles/${encodeURIComponent(id)}`, payload);
+
+  return {
+    vehicle: response.data?.data?.vehicle || null,
+    message: response.data?.message || 'Vehicle updated successfully.'
+  };
+};
+
 export default {
   getVehicles,
-  getVehicleById
+  getVehicleById,
+  createVehicle,
+  updateVehicle
 };

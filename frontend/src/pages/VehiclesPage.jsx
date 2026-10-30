@@ -9,10 +9,16 @@ import {
   ChevronLeft,
   ChevronRight,
   ArrowUpDown,
-  X
+  X,
+  Plus,
+  Pencil,
+  CheckCircle2
 } from 'lucide-react';
 import { getVehicles } from '../services/vehicleService.js';
 import { StatusBadge } from '../components/StatusBadge.jsx';
+import { PermissionGuard } from '../components/PermissionGuard.jsx';
+import { VehicleForm } from '../components/vehicles/VehicleForm.jsx';
+import { useAuth } from '../hooks/useAuth.js';
 
 const VEHICLE_TYPES = [
   'Truck',
@@ -51,6 +57,9 @@ const formatNumericValue = (value) => {
 };
 
 export const VehiclesPage = () => {
+  const { hasPermission } = useAuth();
+  const canManageVehicles = hasPermission('vehicles:manage');
+
   const [vehicles, setVehicles] = useState([]);
   const [pagination, setPagination] = useState({
     page: 1,
@@ -71,6 +80,10 @@ export const VehiclesPage = () => {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [successMessage, setSuccessMessage] = useState(null);
+
+  const [isFormOpen, setIsFormOpen] = useState(false);
+  const [editingVehicle, setEditingVehicle] = useState(null);
 
   const requestSequenceRef = useRef(0);
   const abortControllerRef = useRef(null);
@@ -149,6 +162,43 @@ export const VehiclesPage = () => {
     };
   }, [fetchVehicles]);
 
+  const handleOpenCreateForm = () => {
+    if (!canManageVehicles) {
+      return;
+    }
+    setEditingVehicle(null);
+    setIsFormOpen(true);
+  };
+
+  const handleOpenEditForm = (vehicle) => {
+    if (!canManageVehicles || vehicle?.status === 'On Trip') {
+      return;
+    }
+    setEditingVehicle(vehicle);
+    setIsFormOpen(true);
+  };
+
+  const handleCloseForm = () => {
+    setIsFormOpen(false);
+    setEditingVehicle(null);
+  };
+
+  const handleFormSuccess = (result) => {
+    const isCreating = !editingVehicle;
+    setIsFormOpen(false);
+    setEditingVehicle(null);
+    setSuccessMessage(
+      result?.message ||
+        (isCreating ? 'Vehicle registered successfully.' : 'Vehicle updated successfully.')
+    );
+
+    if (isCreating && page !== 1) {
+      setPage(1);
+    } else {
+      fetchVehicles();
+    }
+  };
+
   const handleTypeChange = (event) => {
     setTypeFilter(event.target.value);
     setPage(1);
@@ -220,8 +270,40 @@ export const VehiclesPage = () => {
             <RefreshCw className={`w-3.5 h-3.5 text-slate-400 ${loading ? 'animate-spin text-sky-400' : ''}`} />
             <span>{loading ? 'Refreshing...' : 'Refresh'}</span>
           </button>
+
+          <PermissionGuard permission="vehicles:manage">
+            <button
+              type="button"
+              onClick={handleOpenCreateForm}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl bg-sky-600 hover:bg-sky-500 text-white shadow-sm shadow-sky-600/25 transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Vehicle</span>
+            </button>
+          </PermissionGuard>
         </div>
       </header>
+
+      {/* Success Feedback Banner */}
+      {successMessage && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-200 text-xs"
+        >
+          <div className="flex items-center gap-2.5">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>{successMessage}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSuccessMessage(null)}
+            aria-label="Dismiss notification"
+            className="p-1 rounded hover:bg-emerald-500/20 text-emerald-300 transition-colors"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Search, Filter & Sort Controls */}
       <section
@@ -414,7 +496,7 @@ export const VehiclesPage = () => {
                   : 'Registered fleet vehicles will appear here once added to the system.'}
               </p>
             </div>
-            {hasActiveFilters && (
+            {hasActiveFilters ? (
               <button
                 type="button"
                 onClick={handleResetFilters}
@@ -423,6 +505,17 @@ export const VehiclesPage = () => {
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Reset Filters</span>
               </button>
+            ) : (
+              <PermissionGuard permission="vehicles:manage">
+                <button
+                  type="button"
+                  onClick={handleOpenCreateForm}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Register First Vehicle</span>
+                </button>
+              </PermissionGuard>
             )}
           </div>
         )}
@@ -442,79 +535,126 @@ export const VehiclesPage = () => {
                     <th scope="col" className="px-5 py-3.5 text-right">Odometer</th>
                     <th scope="col" className="px-5 py-3.5 text-right">Acquisition Cost</th>
                     <th scope="col" className="px-5 py-3.5">Status</th>
+                    {canManageVehicles && (
+                      <th scope="col" className="px-5 py-3.5 text-right">Actions</th>
+                    )}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/70 text-xs">
-                  {vehicles.map((vehicle) => (
-                    <tr
-                      key={vehicle._id}
-                      className="hover:bg-slate-800/40 transition-colors"
-                    >
-                      <td className="px-5 py-3.5 font-mono font-semibold text-white whitespace-nowrap">
-                        {vehicle.registrationNumber}
-                      </td>
-                      <td className="px-5 py-3.5 text-slate-200 font-medium">
-                        {vehicle.model}
-                      </td>
-                      <td className="px-5 py-3.5 text-slate-300 whitespace-nowrap">
-                        {vehicle.type}
-                      </td>
-                      <td className="px-5 py-3.5 text-slate-300 text-right font-mono whitespace-nowrap">
-                        {formatNumericValue(vehicle.maxLoadCapacity)} kg
-                      </td>
-                      <td className="px-5 py-3.5 text-slate-300 text-right font-mono whitespace-nowrap">
-                        {formatNumericValue(vehicle.odometer)} km
-                      </td>
-                      <td className="px-5 py-3.5 text-slate-300 text-right font-mono whitespace-nowrap">
-                        {formatNumericValue(vehicle.acquisitionCost)}
-                      </td>
-                      <td className="px-5 py-3.5 whitespace-nowrap">
-                        <StatusBadge status={vehicle.status} text={vehicle.status} />
-                      </td>
-                    </tr>
-                  ))}
+                  {vehicles.map((vehicle) => {
+                    const isOnTrip = vehicle.status === 'On Trip';
+                    return (
+                      <tr
+                        key={vehicle._id}
+                        className="hover:bg-slate-800/40 transition-colors"
+                      >
+                        <td className="px-5 py-3.5 font-mono font-semibold text-white whitespace-nowrap">
+                          {vehicle.registrationNumber}
+                        </td>
+                        <td className="px-5 py-3.5 text-slate-200 font-medium">
+                          {vehicle.model}
+                        </td>
+                        <td className="px-5 py-3.5 text-slate-300 whitespace-nowrap">
+                          {vehicle.type}
+                        </td>
+                        <td className="px-5 py-3.5 text-slate-300 text-right font-mono whitespace-nowrap">
+                          {formatNumericValue(vehicle.maxLoadCapacity)} kg
+                        </td>
+                        <td className="px-5 py-3.5 text-slate-300 text-right font-mono whitespace-nowrap">
+                          {formatNumericValue(vehicle.odometer)} km
+                        </td>
+                        <td className="px-5 py-3.5 text-slate-300 text-right font-mono whitespace-nowrap">
+                          {formatNumericValue(vehicle.acquisitionCost)}
+                        </td>
+                        <td className="px-5 py-3.5 whitespace-nowrap">
+                          <StatusBadge status={vehicle.status} text={vehicle.status} />
+                        </td>
+                        {canManageVehicles && (
+                          <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditForm(vehicle)}
+                              disabled={isOnTrip}
+                              title={
+                                isOnTrip
+                                  ? 'Cannot edit vehicle while On Trip'
+                                  : `Edit ${vehicle.registrationNumber}`
+                              }
+                              aria-label={`Edit ${vehicle.registrationNumber}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              <span>Edit</span>
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
 
             {/* Mobile Card Presentation */}
             <div className="md:hidden divide-y divide-slate-800/80">
-              {vehicles.map((vehicle) => (
-                <article key={vehicle._id} className="p-4 space-y-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <p className="font-mono text-sm font-semibold text-white">
-                        {vehicle.registrationNumber}
-                      </p>
-                      <p className="text-xs text-slate-300 mt-0.5">
-                        {vehicle.model} &middot; {vehicle.type}
-                      </p>
+              {vehicles.map((vehicle) => {
+                const isOnTrip = vehicle.status === 'On Trip';
+                return (
+                  <article key={vehicle._id} className="p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <p className="font-mono text-sm font-semibold text-white">
+                          {vehicle.registrationNumber}
+                        </p>
+                        <p className="text-xs text-slate-300 mt-0.5">
+                          {vehicle.model} &middot; {vehicle.type}
+                        </p>
+                      </div>
+                      <StatusBadge status={vehicle.status} text={vehicle.status} size="xs" />
                     </div>
-                    <StatusBadge status={vehicle.status} text={vehicle.status} size="xs" />
-                  </div>
 
-                  <dl className="grid grid-cols-3 gap-2 pt-1 text-[11px]">
-                    <div className="rounded-lg bg-slate-950/60 border border-slate-800/80 p-2">
-                      <dt className="text-slate-500">Capacity</dt>
-                      <dd className="text-slate-200 font-mono mt-0.5">
-                        {formatNumericValue(vehicle.maxLoadCapacity)} kg
-                      </dd>
-                    </div>
-                    <div className="rounded-lg bg-slate-950/60 border border-slate-800/80 p-2">
-                      <dt className="text-slate-500">Odometer</dt>
-                      <dd className="text-slate-200 font-mono mt-0.5">
-                        {formatNumericValue(vehicle.odometer)} km
-                      </dd>
-                    </div>
-                    <div className="rounded-lg bg-slate-950/60 border border-slate-800/80 p-2">
-                      <dt className="text-slate-500">Acq. Cost</dt>
-                      <dd className="text-slate-200 font-mono mt-0.5">
-                        {formatNumericValue(vehicle.acquisitionCost)}
-                      </dd>
-                    </div>
-                  </dl>
-                </article>
-              ))}
+                    <dl className="grid grid-cols-3 gap-2 pt-1 text-[11px]">
+                      <div className="rounded-lg bg-slate-950/60 border border-slate-800/80 p-2">
+                        <dt className="text-slate-500">Capacity</dt>
+                        <dd className="text-slate-200 font-mono mt-0.5">
+                          {formatNumericValue(vehicle.maxLoadCapacity)} kg
+                        </dd>
+                      </div>
+                      <div className="rounded-lg bg-slate-950/60 border border-slate-800/80 p-2">
+                        <dt className="text-slate-500">Odometer</dt>
+                        <dd className="text-slate-200 font-mono mt-0.5">
+                          {formatNumericValue(vehicle.odometer)} km
+                        </dd>
+                      </div>
+                      <div className="rounded-lg bg-slate-950/60 border border-slate-800/80 p-2">
+                        <dt className="text-slate-500">Acq. Cost</dt>
+                        <dd className="text-slate-200 font-mono mt-0.5">
+                          {formatNumericValue(vehicle.acquisitionCost)}
+                        </dd>
+                      </div>
+                    </dl>
+
+                    <PermissionGuard permission="vehicles:manage">
+                      <div className="pt-1 flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditForm(vehicle)}
+                          disabled={isOnTrip}
+                          title={
+                            isOnTrip
+                              ? 'Cannot edit vehicle while On Trip'
+                              : `Edit ${vehicle.registrationNumber}`
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          <span>{isOnTrip ? 'Locked (On Trip)' : 'Edit Vehicle'}</span>
+                        </button>
+                      </div>
+                    </PermissionGuard>
+                  </article>
+                );
+              })}
             </div>
 
             {/* Pagination Footer */}
@@ -554,6 +694,16 @@ export const VehiclesPage = () => {
           </>
         )}
       </section>
+
+      {/* Reusable Create / Edit Vehicle Modal */}
+      <PermissionGuard permission="vehicles:manage">
+        <VehicleForm
+          isOpen={isFormOpen}
+          initialVehicle={editingVehicle}
+          onClose={handleCloseForm}
+          onSuccess={handleFormSuccess}
+        />
+      </PermissionGuard>
     </div>
   );
 };
