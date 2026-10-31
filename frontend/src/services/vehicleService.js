@@ -135,9 +135,39 @@ export const updateVehicle = async (id, data) => {
   };
 };
 
+/**
+ * Retire an Available vehicle via PATCH /api/vehicles/:id/retire.
+ * @param {string} id
+ * @returns {Promise<{ vehicle: Object, message: string }>}
+ */
+export const retireVehicle = async (id) => {
+  const response = await apiClient.patch(`/vehicles/${encodeURIComponent(id)}/retire`);
+
+  return {
+    vehicle: response.data?.data?.vehicle || null,
+    message: response.data?.message || 'Vehicle retired successfully.'
+  };
+};
+
+/**
+ * Permanently delete an unused vehicle record via DELETE /api/vehicles/:id.
+ * @param {string} id
+ * @returns {Promise<{ vehicle: Object, message: string }>}
+ */
+export const deleteVehicle = async (id) => {
+  const response = await apiClient.delete(`/vehicles/${encodeURIComponent(id)}`);
+
+  return {
+    vehicle: response.data?.data?.vehicle || null,
+    message: response.data?.message || 'Vehicle deleted successfully.'
+  };
+};
+
 export default {
   getVehicles,
   getVehicleById,
   createVehicle,
-  updateVehicle
+  updateVehicle,
+  retireVehicle,
+  deleteVehicle
 };

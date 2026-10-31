@@ -126,6 +126,14 @@ export const updateVehicle = async (id, updates) => {
     throw new AppError('Vehicle not found.', 404, 'VEHICLE_NOT_FOUND');
   }
 
+  if (vehicle.status === 'On Trip') {
+    throw new AppError(
+      'Cannot update vehicle details while it is currently On Trip.',
+      409,
+      'VEHICLE_ON_TRIP'
+    );
+  }
+
   if (
     Object.prototype.hasOwnProperty.call(updates, 'odometer') &&
     updates.odometer < vehicle.odometer
@@ -145,6 +153,84 @@ export const updateVehicle = async (id, updates) => {
   } catch (error) {
     handlePersistenceError(error);
   }
+};
+
+/**
+ * Safely retire an Available vehicle while preserving all historical records.
+ * Prohibits retiring vehicles that are already Retired, On Trip, In Shop,
+ * or linked to active/pending trips or maintenance logs.
+ * @param {string} id
+ */
+export const retireVehicle = async (id) => {
+  const vehicle = await Vehicle.findById(id);
+  if (!vehicle) {
+    throw new AppError('Vehicle not found.', 404, 'VEHICLE_NOT_FOUND');
+  }
+
+  if (vehicle.status === 'Retired') {
+    throw new AppError('Vehicle is already retired.', 409, 'VEHICLE_ALREADY_RETIRED');
+  }
+
+  if (vehicle.status === 'On Trip') {
+    throw new AppError(
+      'Cannot retire a vehicle that is currently On Trip.',
+      409,
+      'INVALID_STATUS_TRANSITION'
+    );
+  }
+
+  if (vehicle.status === 'In Shop') {
+    throw new AppError(
+      'Cannot retire a vehicle while it is In Shop. Complete active maintenance first.',
+      409,
+      'INVALID_STATUS_TRANSITION'
+    );
+  }
+
+  if (vehicle.status !== 'Available') {
+    throw new AppError(
+      `Cannot retire vehicle from "${vehicle.status}" status.`,
+      409,
+      'INVALID_STATUS_TRANSITION'
+    );
+  }
+
+  const [hasActiveTrip, hasActiveMaintenance] = await Promise.all([
+    Trip.exists({ vehicle: id, status: { $in: ['Draft', 'Dispatched'] } }),
+    MaintenanceLog.exists({ vehicle: id, status: { $in: ['Scheduled', 'In Progress'] } })
+  ]);
+
+  if (hasActiveTrip) {
+    throw new AppError(
+      'Cannot retire vehicle because it is assigned to an active or pending trip.',
+      409,
+      'ACTIVE_TRIP_EXISTS'
+    );
+  }
+
+  if (hasActiveMaintenance) {
+    throw new AppError(
+      'Cannot retire vehicle because it has scheduled or in-progress maintenance.',
+      409,
+      'ACTIVE_MAINTENANCE_EXISTS'
+    );
+  }
+
+  const retiredVehicle = await Vehicle.findOneAndUpdate(
+    { _id: id, status: 'Available' },
+    { $set: { status: 'Retired' } },
+    { new: true, runValidators: true }
+  ).lean();
+
+  if (!retiredVehicle) {
+    throw new AppError(
+      'Vehicle could not be retired because its operational status changed concurrently.',
+      409,
+      'INVALID_STATUS_TRANSITION'
+    );
+  }
+
+  return retiredVehicle;
 };
 
 /**

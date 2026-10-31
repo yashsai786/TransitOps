@@ -37,6 +37,7 @@ apiRouter.get('/', (req, res) => {
         getById: 'GET /api/vehicles/:id',
         create: 'POST /api/vehicles',
         update: 'PUT /api/vehicles/:id',
+        retire: 'PATCH /api/vehicles/:id/retire',
         delete: 'DELETE /api/vehicles/:id'
       }
     }

@@ -4,6 +4,7 @@ import {
   getVehicleById,
   createVehicle,
   updateVehicle,
+  retireVehicle,
   deleteVehicle
 } from '../controllers/vehicleController.js';
 import { authenticateToken } from '../middleware/authMiddleware.js';
@@ -37,6 +38,12 @@ router.put(
   '/:id',
   requirePermission(PERMISSIONS.VEHICLES_MANAGE),
   updateVehicle
+);
+
+router.patch(
+  '/:id/retire',
+  requirePermission(PERMISSIONS.VEHICLES_MANAGE),
+  retireVehicle
 );
 
 router.delete(

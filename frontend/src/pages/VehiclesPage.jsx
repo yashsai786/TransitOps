@@ -12,11 +12,18 @@ import {
   X,
   Plus,
   Pencil,
-  CheckCircle2
+  CheckCircle2,
+  Archive,
+  Trash2
 } from 'lucide-react';
-import { getVehicles } from '../services/vehicleService.js';
+import {
+  getVehicles,
+  retireVehicle,
+  deleteVehicle
+} from '../services/vehicleService.js';
 import { StatusBadge } from '../components/StatusBadge.jsx';
 import { PermissionGuard } from '../components/PermissionGuard.jsx';
+import { ConfirmDialog } from '../components/ConfirmDialog.jsx';
 import { VehicleForm } from '../components/vehicles/VehicleForm.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 
@@ -84,6 +91,11 @@ export const VehiclesPage = () => {
 
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingVehicle, setEditingVehicle] = useState(null);
+
+  const [retireTarget, setRetireTarget] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [actionLoading, setActionLoading] = useState(false);
+  const [actionError, setActionError] = useState(null);
 
   const requestSequenceRef = useRef(0);
   const abortControllerRef = useRef(null);
@@ -196,6 +208,68 @@ export const VehiclesPage = () => {
       setPage(1);
     } else {
       fetchVehicles();
+    }
+  };
+
+  const handleOpenRetireDialog = (vehicle) => {
+    if (!canManageVehicles || vehicle?.status !== 'Available') {
+      return;
+    }
+    setActionError(null);
+    setRetireTarget(vehicle);
+  };
+
+  const handleOpenDeleteDialog = (vehicle) => {
+    if (!canManageVehicles || vehicle?.status === 'On Trip' || vehicle?.status === 'In Shop') {
+      return;
+    }
+    setActionError(null);
+    setDeleteTarget(vehicle);
+  };
+
+  const handleConfirmRetire = async () => {
+    if (!retireTarget || actionLoading) {
+      return;
+    }
+    setActionLoading(true);
+    setActionError(null);
+
+    try {
+      const result = await retireVehicle(retireTarget._id);
+      setRetireTarget(null);
+      setSuccessMessage(result?.message || 'Vehicle retired successfully.');
+      fetchVehicles();
+    } catch (err) {
+      setActionError(
+        err?.message || 'Unable to retire vehicle. Please verify its current operational status.'
+      );
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || actionLoading) {
+      return;
+    }
+    setActionLoading(true);
+    setActionError(null);
+
+    try {
+      const result = await deleteVehicle(deleteTarget._id);
+      setDeleteTarget(null);
+      setSuccessMessage(result?.message || 'Vehicle deleted successfully.');
+      if (vehicles.length === 1 && page > 1) {
+        setPage((p) => Math.max(1, p - 1));
+      } else {
+        fetchVehicles();
+      }
+    } catch (err) {
+      setActionError(
+        err?.message || 'Unable to delete vehicle. Existing operational records may reference this asset.'
+      );
+    } finally {
+      setActionLoading(false);
     }
   };
 
@@ -571,21 +645,54 @@ export const VehiclesPage = () => {
                         </td>
                         {canManageVehicles && (
                           <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEditForm(vehicle)}
-                              disabled={isOnTrip}
-                              title={
-                                isOnTrip
-                                  ? 'Cannot edit vehicle while On Trip'
-                                  : `Edit ${vehicle.registrationNumber}`
-                              }
-                              aria-label={`Edit ${vehicle.registrationNumber}`}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                            >
-                              <Pencil className="w-3 h-3" />
-                              <span>Edit</span>
-                            </button>
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEditForm(vehicle)}
+                                disabled={isOnTrip}
+                                title={
+                                  isOnTrip
+                                    ? 'Cannot edit vehicle while On Trip'
+                                    : `Edit ${vehicle.registrationNumber}`
+                                }
+                                aria-label={`Edit ${vehicle.registrationNumber}`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                              >
+                                <Pencil className="w-3 h-3" />
+                                <span>Edit</span>
+                              </button>
+
+                              {vehicle.status !== 'Retired' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenRetireDialog(vehicle)}
+                                  disabled={vehicle.status !== 'Available'}
+                                  title={
+                                    vehicle.status === 'Available'
+                                      ? `Retire ${vehicle.registrationNumber}`
+                                      : `Cannot retire vehicle while ${vehicle.status}`
+                                  }
+                                  aria-label={`Retire ${vehicle.registrationNumber}`}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/25 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                                >
+                                  <Archive className="w-3 h-3" />
+                                  <span>Retire</span>
+                                </button>
+                              )}
+
+                              {vehicle.status !== 'On Trip' && vehicle.status !== 'In Shop' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenDeleteDialog(vehicle)}
+                                  title={`Delete ${vehicle.registrationNumber}`}
+                                  aria-label={`Delete ${vehicle.registrationNumber}`}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/25 transition-colors"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>Delete</span>
+                                </button>
+                              )}
+                            </div>
                           </td>
                         )}
                       </tr>
@@ -635,7 +742,7 @@ export const VehiclesPage = () => {
                     </dl>
 
                     <PermissionGuard permission="vehicles:manage">
-                      <div className="pt-1 flex justify-end">
+                      <div className="pt-1 flex flex-wrap items-center justify-end gap-2">
                         <button
                           type="button"
                           onClick={() => handleOpenEditForm(vehicle)}
@@ -648,8 +755,36 @@ export const VehiclesPage = () => {
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                         >
                           <Pencil className="w-3 h-3" />
-                          <span>{isOnTrip ? 'Locked (On Trip)' : 'Edit Vehicle'}</span>
+                          <span>{isOnTrip ? 'Locked (On Trip)' : 'Edit'}</span>
                         </button>
+
+                        {vehicle.status !== 'Retired' && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenRetireDialog(vehicle)}
+                            disabled={vehicle.status !== 'Available'}
+                            title={
+                              vehicle.status === 'Available'
+                                ? `Retire ${vehicle.registrationNumber}`
+                                : `Cannot retire vehicle while ${vehicle.status}`
+                            }
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/25 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                          >
+                            <Archive className="w-3 h-3" />
+                            <span>Retire</span>
+                          </button>
+                        )}
+
+                        {vehicle.status !== 'On Trip' && vehicle.status !== 'In Shop' && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenDeleteDialog(vehicle)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/25 transition-colors"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Delete</span>
+                          </button>
+                        )}
                       </div>
                     </PermissionGuard>
                   </article>
@@ -702,6 +837,52 @@ export const VehiclesPage = () => {
           initialVehicle={editingVehicle}
           onClose={handleCloseForm}
           onSuccess={handleFormSuccess}
+        />
+
+        {/* Retirement Confirmation Dialog */}
+        <ConfirmDialog
+          isOpen={Boolean(retireTarget)}
+          title="Retire Vehicle"
+          description={
+            retireTarget
+              ? `Are you sure you want to retire ${retireTarget.registrationNumber} (${retireTarget.model})?`
+              : ''
+          }
+          warningNote="Retiring marks this asset as Retired and excludes it from future trip dispatches while preserving all historical operational and financial records."
+          confirmLabel={actionLoading ? 'Retiring...' : 'Confirm Retirement'}
+          confirmVariant="amber"
+          isLoading={actionLoading}
+          error={actionError}
+          onConfirm={handleConfirmRetire}
+          onClose={() => {
+            if (!actionLoading) {
+              setRetireTarget(null);
+              setActionError(null);
+            }
+          }}
+        />
+
+        {/* Permanent Deletion Confirmation Dialog */}
+        <ConfirmDialog
+          isOpen={Boolean(deleteTarget)}
+          title="Delete Vehicle Permanently"
+          description={
+            deleteTarget
+              ? `Are you sure you want to permanently delete ${deleteTarget.registrationNumber} (${deleteTarget.model}) from the registry?`
+              : ''
+          }
+          warningNote="This action permanently removes the vehicle record and cannot be undone. Deletion is blocked automatically if any trips, maintenance logs, fuel logs, or expenses reference this vehicle."
+          confirmLabel={actionLoading ? 'Deleting...' : 'Delete Permanently'}
+          confirmVariant="danger"
+          isLoading={actionLoading}
+          error={actionError}
+          onConfirm={handleConfirmDelete}
+          onClose={() => {
+            if (!actionLoading) {
+              setDeleteTarget(null);
+              setActionError(null);
+            }
+          }}
         />
       </PermissionGuard>
     </div>

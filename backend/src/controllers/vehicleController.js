@@ -92,6 +92,27 @@ export const updateVehicle = async (req, res, next) => {
 };
 
 /**
+ * PATCH /api/vehicles/:id/retire
+ * Safely retire an Available vehicle.
+ */
+export const retireVehicle = async (req, res, next) => {
+  try {
+    const vehicleId = validateVehicleId(req.params.id);
+    const retiredVehicle = await vehicleService.retireVehicle(vehicleId);
+
+    res.status(200).json({
+      success: true,
+      message: 'Vehicle retired successfully.',
+      data: {
+        vehicle: retiredVehicle
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
  * DELETE /api/vehicles/:id
  * Safely delete an unused vehicle record.
  */
