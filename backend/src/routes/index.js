@@ -2,6 +2,7 @@ import { Router } from 'express';
 import healthRoutes from './healthRoutes.js';
 import authRoutes from './authRoutes.js';
 import vehicleRoutes from './vehicleRoutes.js';
+import driverRoutes from './driverRoutes.js';
 
 const apiRouter = Router();
 
@@ -13,6 +14,9 @@ apiRouter.use('/auth', authRoutes);
 
 // Fleet Vehicle Registry
 apiRouter.use('/vehicles', vehicleRoutes);
+
+// Driver Management
+apiRouter.use('/drivers', driverRoutes);
 
 // Base API route
 apiRouter.get('/', (req, res) => {
@@ -39,6 +43,13 @@ apiRouter.get('/', (req, res) => {
         update: 'PUT /api/vehicles/:id',
         retire: 'PATCH /api/vehicles/:id/retire',
         delete: 'DELETE /api/vehicles/:id'
+      },
+      drivers: {
+        list: 'GET /api/drivers',
+        getById: 'GET /api/drivers/:id',
+        create: 'POST /api/drivers',
+        update: 'PUT /api/drivers/:id',
+        delete: 'DELETE /api/drivers/:id'
       }
     }
   });
