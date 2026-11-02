@@ -7,6 +7,7 @@ import { PublicRoute } from './components/PublicRoute.jsx';
 import { MainLayout } from './layouts/MainLayout.jsx';
 import { HomePage } from './pages/HomePage.jsx';
 import { VehiclesPage } from './pages/VehiclesPage.jsx';
+import { DriversPage } from './pages/DriversPage.jsx';
 import { LoginPage } from './pages/LoginPage.jsx';
 import { RegisterPage } from './pages/RegisterPage.jsx';
 import { AccessDeniedPage } from './pages/AccessDeniedPage.jsx';
@@ -42,6 +43,23 @@ function App() {
                   <PermissionRoute anyPermissions={['vehicles:read', 'vehicles:manage']}>
                     <MainLayout>
                       <VehiclesPage />
+                    </MainLayout>
+                  </PermissionRoute>
+                }
+              />
+              <Route
+                path="/drivers"
+                element={
+                  <PermissionRoute
+                    anyPermissions={[
+                      'drivers:read',
+                      'drivers:manage',
+                      'drivers:safety:read',
+                      'drivers:compliance:read'
+                    ]}
+                  >
+                    <MainLayout>
+                      <DriversPage />
                     </MainLayout>
                   </PermissionRoute>
                 }

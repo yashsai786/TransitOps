@@ -39,9 +39,14 @@ export const NAV_ITEMS = [
     label: 'Drivers',
     path: '/drivers',
     icon: Users,
-    anyPermissions: ['drivers:read', 'drivers:safety:read', 'drivers:compliance:read'],
+    anyPermissions: [
+      'drivers:read',
+      'drivers:manage',
+      'drivers:safety:read',
+      'drivers:compliance:read'
+    ],
     exactMatch: false,
-    implemented: false
+    implemented: true
   },
   {
     id: 'dispatches',
