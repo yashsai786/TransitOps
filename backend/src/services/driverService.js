@@ -2,6 +2,10 @@ import Driver from '../models/Driver.js';
 import Trip from '../models/Trip.js';
 import { PERMISSIONS } from '../config/roles.js';
 import { AppError } from '../utils/AppError.js';
+import {
+  attachComplianceMetadata,
+  buildComplianceDateFilter
+} from '../utils/driverCompliance.js';
 
 /**
  * Translate Mongoose persistence errors into safe client-friendly errors.
@@ -25,6 +29,13 @@ const handlePersistenceError = (error) => {
   }
 
   throw error;
+};
+
+const canViewSafetyScore = (userPermissions = []) => {
+  return (
+    userPermissions.includes(PERMISSIONS.DRIVERS_MANAGE) ||
+    userPermissions.includes(PERMISSIONS.DRIVERS_SAFETY_READ)
+  );
 };
 
 /**
@@ -54,12 +65,81 @@ const buildDriverProjection = (userPermissions = []) => {
 };
 
 /**
- * Retrieve all registered drivers scoped to caller's authorized projection.
+ * Retrieve drivers with server-side search, filtering, compliance filtering,
+ * sorting, pagination, and role-appropriate field projection.
  * @param {string[]} userPermissions
+ * @param {Object} queryOptions
  */
-export const getAllDrivers = async (userPermissions = []) => {
+export const getAllDrivers = async (userPermissions = [], queryOptions = {}) => {
+  const {
+    search,
+    status,
+    licenseCategory,
+    compliance,
+    page = 1,
+    limit = 10,
+    sortBy = 'createdAt',
+    sortOrder = 'desc'
+  } = queryOptions;
+
+  if (sortBy === 'safetyScore' && !canViewSafetyScore(userPermissions)) {
+    throw new AppError(
+      'Access denied. Sorting by safetyScore requires safety read or management permission.',
+      403,
+      'INSUFFICIENT_PERMISSIONS'
+    );
+  }
+
+  const referenceDate = new Date();
+  const filter = {};
+
+  if (status) {
+    filter.status = status;
+  }
+
+  if (licenseCategory) {
+    filter.licenseCategory = licenseCategory;
+  }
+
+  if (compliance) {
+    Object.assign(filter, buildComplianceDateFilter(compliance, referenceDate));
+  }
+
+  if (search) {
+    const searchRegex = new RegExp(search, 'i');
+    filter.$or = [
+      { name: searchRegex },
+      { licenseNumber: searchRegex }
+    ];
+  }
+
+  const direction = sortOrder === 'asc' ? 1 : -1;
+  const sort = { [sortBy]: direction, _id: direction };
+  const skip = (page - 1) * limit;
   const projection = buildDriverProjection(userPermissions);
-  return Driver.find().select(projection).sort({ createdAt: -1 }).lean();
+
+  const [drivers, totalRecords] = await Promise.all([
+    Driver.find(filter).select(projection).sort(sort).skip(skip).limit(limit).lean(),
+    Driver.countDocuments(filter)
+  ]);
+
+  const enrichedDrivers = drivers.map((driver) =>
+    attachComplianceMetadata(driver, referenceDate)
+  );
+
+  const totalPages = totalRecords === 0 ? 0 : Math.ceil(totalRecords / limit);
+
+  return {
+    drivers: enrichedDrivers,
+    pagination: {
+      page,
+      limit,
+      totalRecords,
+      totalPages,
+      hasNextPage: page < totalPages,
+      hasPrevPage: page > 1 && totalPages > 0
+    }
+  };
 };
 
 /**
@@ -75,7 +155,7 @@ export const getDriverById = async (id, userPermissions = []) => {
     throw new AppError('Driver not found.', 404, 'DRIVER_NOT_FOUND');
   }
 
-  return driver;
+  return attachComplianceMetadata(driver);
 };
 
 /**
@@ -88,7 +168,7 @@ export const createDriver = async (driverData) => {
       ...driverData,
       status: 'Available'
     });
-    return driver.toObject();
+    return attachComplianceMetadata(driver.toObject());
   } catch (error) {
     handlePersistenceError(error);
   }
@@ -117,7 +197,7 @@ export const updateDriver = async (id, updates) => {
 
   try {
     const updatedDriver = await driver.save();
-    return updatedDriver.toObject();
+    return attachComplianceMetadata(updatedDriver.toObject());
   } catch (error) {
     handlePersistenceError(error);
   }

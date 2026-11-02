@@ -3,23 +3,29 @@ import { getUserPermissions } from '../middleware/rbacMiddleware.js';
 import {
   validateDriverId,
   validateCreateDriverPayload,
-  validateUpdateDriverPayload
+  validateUpdateDriverPayload,
+  validateDriverQueryParams
 } from '../validators/driverValidator.js';
 
 /**
  * GET /api/drivers
- * Retrieve driver records with role-appropriate field projection.
+ * Retrieve driver records with search, filtering, compliance classification, sorting, and pagination.
  */
 export const getDrivers = async (req, res, next) => {
   try {
     const userPermissions = getUserPermissions(req.user);
-    const drivers = await driverService.getAllDrivers(userPermissions);
+    const queryOptions = validateDriverQueryParams(req.query);
+    const { drivers, pagination } = await driverService.getAllDrivers(
+      userPermissions,
+      queryOptions
+    );
 
     res.status(200).json({
       success: true,
       count: drivers.length,
       data: {
-        drivers
+        drivers,
+        pagination
       }
     });
   } catch (error) {
