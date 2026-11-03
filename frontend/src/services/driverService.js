@@ -75,7 +75,70 @@ export const getDriverById = async (id, config = {}) => {
   return response.data?.data?.driver || null;
 };
 
+/**
+ * Extract only permitted driver creation/editing fields.
+ * Never passes direct status overrides or unexpected properties.
+ */
+const buildDriverMutationPayload = (data = {}) => {
+  const payload = {};
+
+  if (typeof data.name === 'string') {
+    payload.name = data.name.trim();
+  }
+  if (typeof data.licenseNumber === 'string') {
+    payload.licenseNumber = data.licenseNumber.trim().toUpperCase();
+  }
+  if (typeof data.licenseCategory === 'string') {
+    payload.licenseCategory = data.licenseCategory.trim();
+  }
+  if (typeof data.licenseExpiryDate === 'string' && data.licenseExpiryDate.trim().length > 0) {
+    payload.licenseExpiryDate = data.licenseExpiryDate.trim();
+  }
+  if (typeof data.contactNumber === 'string') {
+    payload.contactNumber = data.contactNumber.trim();
+  }
+  if (data.safetyScore !== undefined && data.safetyScore !== '') {
+    payload.safetyScore = Number(data.safetyScore);
+  }
+
+  return payload;
+};
+
+/**
+ * Register a new driver via POST /api/drivers.
+ * Backend assigns default Available status and safetyScore (100 if omitted).
+ * @param {Object} data
+ * @returns {Promise<{ driver: Object, message: string }>}
+ */
+export const createDriver = async (data) => {
+  const payload = buildDriverMutationPayload(data);
+  const response = await apiClient.post('/drivers', payload);
+
+  return {
+    driver: response.data?.data?.driver || null,
+    message: response.data?.message || 'Driver registered successfully.'
+  };
+};
+
+/**
+ * Update editable driver fields via PUT /api/drivers/:id.
+ * @param {string} id
+ * @param {Object} data
+ * @returns {Promise<{ driver: Object, message: string }>}
+ */
+export const updateDriver = async (id, data) => {
+  const payload = buildDriverMutationPayload(data);
+  const response = await apiClient.put(`/drivers/${encodeURIComponent(id)}`, payload);
+
+  return {
+    driver: response.data?.data?.driver || null,
+    message: response.data?.message || 'Driver updated successfully.'
+  };
+};
+
 export default {
   getDrivers,
-  getDriverById
+  getDriverById,
+  createDriver,
+  updateDriver
 };
