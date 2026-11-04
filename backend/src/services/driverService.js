@@ -4,8 +4,18 @@ import { PERMISSIONS } from '../config/roles.js';
 import { AppError } from '../utils/AppError.js';
 import {
   attachComplianceMetadata,
-  buildComplianceDateFilter
+  buildComplianceDateFilter,
+  evaluateLicenseCompliance
 } from '../utils/driverCompliance.js';
+
+const ACTIVE_TRIP_STATUSES = ['Draft', 'Dispatched'];
+
+const ALLOWED_STATUS_TRANSITIONS = {
+  Available: ['Off Duty', 'Suspended'],
+  'Off Duty': ['Available', 'Suspended'],
+  Suspended: ['Available', 'Off Duty'],
+  'On Trip': []
+};
 
 /**
  * Translate Mongoose persistence errors into safe client-friendly errors.
@@ -123,8 +133,20 @@ export const getAllDrivers = async (userPermissions = [], queryOptions = {}) => 
     Driver.countDocuments(filter)
   ]);
 
+  const driverIds = drivers.map((driver) => driver._id);
+  const activeTripDriverIds =
+    driverIds.length > 0
+      ? await Trip.distinct('driver', {
+          driver: { $in: driverIds },
+          status: { $in: ACTIVE_TRIP_STATUSES }
+        })
+      : [];
+  const activeDriverSet = new Set(activeTripDriverIds.map((driverId) => String(driverId)));
+
   const enrichedDrivers = drivers.map((driver) =>
-    attachComplianceMetadata(driver, referenceDate)
+    attachComplianceMetadata(driver, referenceDate, {
+      hasActiveTrip: activeDriverSet.has(String(driver._id))
+    })
   );
 
   const totalPages = totalRecords === 0 ? 0 : Math.ceil(totalRecords / limit);
@@ -149,13 +171,18 @@ export const getAllDrivers = async (userPermissions = [], queryOptions = {}) => 
  */
 export const getDriverById = async (id, userPermissions = []) => {
   const projection = buildDriverProjection(userPermissions);
-  const driver = await Driver.findById(id).select(projection).lean();
+  const [driver, activeTrip] = await Promise.all([
+    Driver.findById(id).select(projection).lean(),
+    Trip.exists({ driver: id, status: { $in: ACTIVE_TRIP_STATUSES } })
+  ]);
 
   if (!driver) {
     throw new AppError('Driver not found.', 404, 'DRIVER_NOT_FOUND');
   }
 
-  return attachComplianceMetadata(driver);
+  return attachComplianceMetadata(driver, new Date(), {
+    hasActiveTrip: Boolean(activeTrip)
+  });
 };
 
 /**
@@ -197,10 +224,107 @@ export const updateDriver = async (id, updates) => {
 
   try {
     const updatedDriver = await driver.save();
-    return attachComplianceMetadata(updatedDriver.toObject());
+    const hasActiveTrip = await Trip.exists({
+      driver: id,
+      status: { $in: ACTIVE_TRIP_STATUSES }
+    });
+    return attachComplianceMetadata(updatedDriver.toObject(), new Date(), {
+      hasActiveTrip: Boolean(hasActiveTrip)
+    });
   } catch (error) {
     handlePersistenceError(error);
   }
+};
+
+/**
+ * Execute a controlled driver status transition using Mongoose conditional updates.
+ * Enforces:
+ * - No manual transitions to or out of On Trip (409 Conflict)
+ * - Valid state machine transitions across Available, Off Duty, and Suspended
+ * - Valid non-expired licence & absence of active trip assignments before restoring to Available
+ * @param {string} id
+ * @param {string} targetStatus
+ */
+export const updateDriverStatus = async (id, targetStatus) => {
+  const driver = await Driver.findById(id);
+  if (!driver) {
+    throw new AppError('Driver not found.', 404, 'DRIVER_NOT_FOUND');
+  }
+
+  if (targetStatus === 'On Trip') {
+    throw new AppError(
+      'Manual transition to On Trip is not allowed. Trip dispatch lifecycle controls On Trip status.',
+      409,
+      'INVALID_STATUS_TRANSITION'
+    );
+  }
+
+  if (driver.status === 'On Trip') {
+    throw new AppError(
+      'Cannot manually change status of a driver currently On Trip. Complete or cancel the active trip first.',
+      409,
+      'INVALID_STATUS_TRANSITION'
+    );
+  }
+
+  if (driver.status === targetStatus) {
+    throw new AppError(
+      `Driver is already in "${targetStatus}" status.`,
+      409,
+      'INVALID_STATUS_TRANSITION'
+    );
+  }
+
+  const allowedTargets = ALLOWED_STATUS_TRANSITIONS[driver.status] || [];
+  if (!allowedTargets.includes(targetStatus)) {
+    throw new AppError(
+      `Cannot transition driver from "${driver.status}" to "${targetStatus}".`,
+      409,
+      'INVALID_STATUS_TRANSITION'
+    );
+  }
+
+  const activeTrip = await Trip.exists({
+    driver: id,
+    status: { $in: ACTIVE_TRIP_STATUSES }
+  });
+
+  if (targetStatus === 'Available') {
+    const compliance = evaluateLicenseCompliance(driver.licenseExpiryDate);
+    if (compliance.isLicenseExpired) {
+      throw new AppError(
+        'Cannot set driver to Available because their licence is expired. Renew the licence expiry date first.',
+        409,
+        'EXPIRED_LICENSE'
+      );
+    }
+
+    if (activeTrip) {
+      throw new AppError(
+        'Cannot restore driver to Available while assigned to an active or pending trip.',
+        409,
+        'ACTIVE_TRIP_EXISTS'
+      );
+    }
+  }
+
+  const updatedDriver = await Driver.findOneAndUpdate(
+    { _id: id, status: driver.status },
+    { $set: { status: targetStatus } },
+    { new: true, runValidators: true }
+  ).lean();
+
+  if (!updatedDriver) {
+    throw new AppError(
+      'Driver status could not be updated because their operational status changed concurrently.',
+      409,
+      'INVALID_STATUS_TRANSITION'
+    );
+  }
+
+  return attachComplianceMetadata(updatedDriver, new Date(), {
+    hasActiveTrip: Boolean(activeTrip)
+  });
 };
 
 /**

@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react';
-import { X, AlertTriangle, Trash2, AlertCircle, Loader2 } from 'lucide-react';
+import { X, AlertTriangle, Trash2, AlertCircle, Loader2, ShieldCheck } from 'lucide-react';
 
 /**
- * Reusable accessible confirmation dialog for destructive or irreversible operations.
+ * Reusable accessible confirmation dialog for destructive or controlled operational actions.
  */
 export const ConfirmDialog = ({
   isOpen,
@@ -12,7 +12,9 @@ export const ConfirmDialog = ({
   confirmLabel = 'Confirm',
   confirmVariant = 'danger',
   isLoading = false,
+  confirmDisabled = false,
   error = null,
+  children = null,
   onConfirm,
   onClose
 }) => {
@@ -46,6 +48,19 @@ export const ConfirmDialog = ({
   }
 
   const isDanger = confirmVariant === 'danger';
+  const isSuccess = confirmVariant === 'emerald' || confirmVariant === 'success';
+
+  const headerBadgeClasses = isDanger
+    ? 'bg-rose-500/10 border-rose-500/30 text-rose-400'
+    : isSuccess
+      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+      : 'bg-amber-500/10 border-amber-500/30 text-amber-400';
+
+  const confirmButtonClasses = isDanger
+    ? 'bg-rose-600 hover:bg-rose-500 shadow-rose-600/20'
+    : isSuccess
+      ? 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/20'
+      : 'bg-amber-600 hover:bg-amber-500 shadow-amber-600/20';
 
   return (
     <div
@@ -65,14 +80,12 @@ export const ConfirmDialog = ({
         <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div
-              className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
-                isDanger
-                  ? 'bg-rose-500/10 border-rose-500/30 text-rose-400'
-                  : 'bg-amber-500/10 border-amber-500/30 text-amber-400'
-              }`}
+              className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${headerBadgeClasses}`}
             >
               {isDanger ? (
                 <Trash2 className="w-4 h-4" />
+              ) : isSuccess ? (
+                <ShieldCheck className="w-4 h-4" />
               ) : (
                 <AlertTriangle className="w-4 h-4" />
               )}
@@ -96,12 +109,16 @@ export const ConfirmDialog = ({
         <div className="p-6 space-y-4">
           <p className="text-xs text-slate-300 leading-relaxed">{description}</p>
 
+          {children}
+
           {warningNote && (
             <div
               className={`p-3.5 rounded-xl border text-xs leading-relaxed ${
                 isDanger
                   ? 'bg-rose-500/10 border-rose-500/25 text-rose-200'
-                  : 'bg-amber-500/10 border-amber-500/25 text-amber-200'
+                  : isSuccess
+                    ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-200'
+                    : 'bg-amber-500/10 border-amber-500/25 text-amber-200'
               }`}
             >
               {warningNote}
@@ -132,12 +149,8 @@ export const ConfirmDialog = ({
             <button
               type="button"
               onClick={onConfirm}
-              disabled={isLoading}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold text-white shadow-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
-                isDanger
-                  ? 'bg-rose-600 hover:bg-rose-500 shadow-rose-600/20'
-                  : 'bg-amber-600 hover:bg-amber-500 shadow-amber-600/20'
-              }`}
+              disabled={isLoading || confirmDisabled}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold text-white shadow-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${confirmButtonClasses}`}
             >
               {isLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               <span>{confirmLabel}</span>

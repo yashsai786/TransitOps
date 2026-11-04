@@ -1,4 +1,5 @@
 import Driver from '../models/Driver.js';
+import Trip from '../models/Trip.js';
 
 export const DEFAULT_LICENSE_WARNING_DAYS = 30;
 export const COMPLIANCE_STATUSES = {
@@ -152,19 +153,31 @@ export const buildComplianceDateFilter = (
 };
 
 /**
- * Attach derived compliance telemetry to a plain driver object.
+ * Attach derived compliance and dispatch-eligibility telemetry to a plain driver object.
+ * Uses the centralized compliance and eligibility evaluators so rules are never duplicated.
  * @param {Object} driver
  * @param {Date} [referenceDate=new Date()]
+ * @param {{ hasActiveTrip?: boolean }} [options]
  * @returns {Object}
  */
-export const attachComplianceMetadata = (driver, referenceDate = new Date()) => {
+export const attachComplianceMetadata = (
+  driver,
+  referenceDate = new Date(),
+  options = {}
+) => {
   if (!driver) {
     return driver;
   }
-  const compliance = evaluateLicenseCompliance(driver.licenseExpiryDate, referenceDate);
+
+  const eligibility = evaluateDriverEligibility(driver, referenceDate, options);
+  const compliance = eligibility.compliance || evaluateLicenseCompliance(driver.licenseExpiryDate, referenceDate);
+
   return {
     ...driver,
-    ...compliance
+    ...compliance,
+    licenseWarningDays: getLicenseWarningDays(),
+    isDispatchEligible: eligibility.eligible,
+    dispatchIneligibilityReasons: eligibility.reasons
   };
 };
 
@@ -174,9 +187,14 @@ export const attachComplianceMetadata = (driver, referenceDate = new Date()) => 
  *
  * @param {Object | null} driver
  * @param {Date} [referenceDate=new Date()]
+ * @param {{ hasActiveTrip?: boolean }} [options]
  * @returns {{ eligible: boolean, reasons: string[], compliance: Object | null, code?: string, note?: string }}
  */
-export const evaluateDriverEligibility = (driver, referenceDate = new Date()) => {
+export const evaluateDriverEligibility = (
+  driver,
+  referenceDate = new Date(),
+  { hasActiveTrip = false } = {}
+) => {
   if (!driver) {
     return {
       eligible: false,
@@ -197,6 +215,10 @@ export const evaluateDriverEligibility = (driver, referenceDate = new Date()) =>
     reasons.push('Driver is currently On Trip.');
   } else if (driver.status !== 'Available') {
     reasons.push(`Driver status "${driver.status}" is not eligible for dispatch.`);
+  }
+
+  if (hasActiveTrip && driver.status !== 'On Trip') {
+    reasons.push('Driver has a conflicting active or pending trip assignment.');
   }
 
   if (compliance.isLicenseExpired) {
@@ -221,13 +243,20 @@ export const evaluateDriverEligibility = (driver, referenceDate = new Date()) =>
 };
 
 /**
- * Lookup a driver by ID and evaluate dispatch eligibility.
+ * Lookup a driver by ID and evaluate dispatch eligibility including active trip conflicts.
  * @param {string} driverId
  * @param {Date} [referenceDate=new Date()]
  */
 export const checkDriverDispatchEligibilityById = async (driverId, referenceDate = new Date()) => {
-  const driver = await Driver.findById(driverId).lean();
-  const evaluation = evaluateDriverEligibility(driver, referenceDate);
+  const [driver, activeTrip] = await Promise.all([
+    Driver.findById(driverId).lean(),
+    Trip.exists({ driver: driverId, status: { $in: ['Draft', 'Dispatched'] } })
+  ]);
+
+  const evaluation = evaluateDriverEligibility(driver, referenceDate, {
+    hasActiveTrip: Boolean(activeTrip)
+  });
+
   return {
     driver,
     ...evaluation

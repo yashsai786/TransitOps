@@ -12,12 +12,25 @@ import {
   X,
   Plus,
   Pencil,
-  CheckCircle2
+  CheckCircle2,
+  UserMinus,
+  UserCheck,
+  Ban,
+  Trash2,
+  Loader2,
+  ShieldX
 } from 'lucide-react';
-import { getDrivers } from '../services/driverService.js';
+import {
+  getDrivers,
+  updateDriverStatus,
+  deleteDriver
+} from '../services/driverService.js';
 import { StatusBadge } from '../components/StatusBadge.jsx';
 import { PermissionGuard } from '../components/PermissionGuard.jsx';
+import { ConfirmDialog } from '../components/ConfirmDialog.jsx';
 import { DriverForm } from '../components/drivers/DriverForm.jsx';
+import { LicenseComplianceBadge } from '../components/drivers/LicenseComplianceBadge.jsx';
+import { SafetyScoreBar } from '../components/drivers/SafetyScoreBar.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 
 const LICENSE_CATEGORIES = [
@@ -33,6 +46,25 @@ const DRIVER_STATUSES = [
   'On Trip',
   'Off Duty',
   'Suspended'
+];
+
+const COMPLIANCE_STATUSES = [
+  'Valid',
+  'Expiring Soon',
+  'Expired'
+];
+
+const REINSTATEMENT_OPTIONS = [
+  {
+    value: 'Available',
+    label: 'Available',
+    hint: 'Active roster (requires valid non-expired licence and no active trips)'
+  },
+  {
+    value: 'Off Duty',
+    label: 'Off Duty',
+    hint: 'Reinstated out of suspension while off duty'
+  }
 ];
 
 const BASE_SORT_FIELDS = [
@@ -91,6 +123,7 @@ export const DriversPage = () => {
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
+  const [complianceFilter, setComplianceFilter] = useState('');
   const [sortBy, setSortBy] = useState('createdAt');
   const [sortOrder, setSortOrder] = useState('desc');
   const [page, setPage] = useState(1);
@@ -98,9 +131,18 @@ export const DriversPage = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [successMessage, setSuccessMessage] = useState(null);
+  const [actionErrorBanner, setActionErrorBanner] = useState(null);
 
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingDriver, setEditingDriver] = useState(null);
+
+  const [updatingDriverId, setUpdatingDriverId] = useState(null);
+  const [suspendTarget, setSuspendTarget] = useState(null);
+  const [reinstateTarget, setReinstateTarget] = useState(null);
+  const [reinstateStatus, setReinstateStatus] = useState('Available');
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [actionLoading, setActionLoading] = useState(false);
+  const [actionError, setActionError] = useState(null);
 
   const requestSequenceRef = useRef(0);
   const abortControllerRef = useRef(null);
@@ -141,6 +183,7 @@ export const DriversPage = () => {
           search: debouncedSearch,
           status: statusFilter,
           licenseCategory: categoryFilter,
+          compliance: complianceFilter,
           sortBy: effectiveSortBy,
           sortOrder,
           page,
@@ -169,7 +212,16 @@ export const DriversPage = () => {
         setLoading(false);
       }
     }
-  }, [debouncedSearch, statusFilter, categoryFilter, sortBy, sortOrder, page, canViewSafetyScore]);
+  }, [
+    debouncedSearch,
+    statusFilter,
+    categoryFilter,
+    complianceFilter,
+    sortBy,
+    sortOrder,
+    page,
+    canViewSafetyScore
+  ]);
 
   useEffect(() => {
     fetchDrivers();
@@ -185,6 +237,7 @@ export const DriversPage = () => {
     if (!canManageDrivers) {
       return;
     }
+    setActionErrorBanner(null);
     setEditingDriver(null);
     setIsFormOpen(true);
   };
@@ -193,6 +246,7 @@ export const DriversPage = () => {
     if (!canManageDrivers || driver?.status === 'On Trip') {
       return;
     }
+    setActionErrorBanner(null);
     setEditingDriver(driver);
     setIsFormOpen(true);
   };
@@ -206,6 +260,7 @@ export const DriversPage = () => {
     const isCreating = !editingDriver;
     setIsFormOpen(false);
     setEditingDriver(null);
+    setActionErrorBanner(null);
     setSuccessMessage(
       result?.message ||
         (isCreating ? 'Driver registered successfully.' : 'Driver updated successfully.')
@@ -218,6 +273,135 @@ export const DriversPage = () => {
     }
   };
 
+  const handleQuickStatusChange = async (driver, targetStatus) => {
+    if (!canManageDrivers || !driver || updatingDriverId || actionLoading) {
+      return;
+    }
+
+    setUpdatingDriverId(driver._id);
+    setActionErrorBanner(null);
+    setSuccessMessage(null);
+
+    try {
+      const result = await updateDriverStatus(driver._id, targetStatus);
+      setSuccessMessage(
+        result?.message || `${driver.name} is now ${targetStatus}.`
+      );
+      fetchDrivers();
+    } catch (err) {
+      setActionErrorBanner(
+        err?.message || `Unable to update ${driver.name} to ${targetStatus}.`
+      );
+    } finally {
+      setUpdatingDriverId(null);
+    }
+  };
+
+  const handleOpenSuspendDialog = (driver) => {
+    if (!canManageDrivers || (driver?.status !== 'Available' && driver?.status !== 'Off Duty')) {
+      return;
+    }
+    setActionError(null);
+    setActionErrorBanner(null);
+    setSuspendTarget(driver);
+  };
+
+  const handleConfirmSuspend = async () => {
+    if (!suspendTarget || actionLoading) {
+      return;
+    }
+
+    setActionLoading(true);
+    setActionError(null);
+    setSuccessMessage(null);
+
+    try {
+      const result = await updateDriverStatus(suspendTarget._id, 'Suspended');
+      setSuspendTarget(null);
+      setSuccessMessage(
+        result?.message || `${suspendTarget.name} has been suspended.`
+      );
+      fetchDrivers();
+    } catch (err) {
+      setActionError(
+        err?.message || 'Unable to suspend driver. Please verify current operational status.'
+      );
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleOpenReinstateDialog = (driver) => {
+    if (!canManageDrivers || driver?.status !== 'Suspended') {
+      return;
+    }
+    setActionError(null);
+    setActionErrorBanner(null);
+    setReinstateStatus(driver.isLicenseExpired ? 'Off Duty' : 'Available');
+    setReinstateTarget(driver);
+  };
+
+  const handleConfirmReinstate = async () => {
+    if (!reinstateTarget || actionLoading) {
+      return;
+    }
+
+    setActionLoading(true);
+    setActionError(null);
+    setSuccessMessage(null);
+
+    try {
+      const result = await updateDriverStatus(reinstateTarget._id, reinstateStatus);
+      setReinstateTarget(null);
+      setSuccessMessage(
+        result?.message || `${reinstateTarget.name} reinstated as ${reinstateStatus}.`
+      );
+      fetchDrivers();
+    } catch (err) {
+      setActionError(
+        err?.message || 'Unable to reinstate driver. Verify licence validity and active trip assignments.'
+      );
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleOpenDeleteDialog = (driver) => {
+    if (!canManageDrivers || driver?.status === 'On Trip') {
+      return;
+    }
+    setActionError(null);
+    setActionErrorBanner(null);
+    setDeleteTarget(driver);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || actionLoading) {
+      return;
+    }
+
+    setActionLoading(true);
+    setActionError(null);
+    setSuccessMessage(null);
+
+    try {
+      const result = await deleteDriver(deleteTarget._id);
+      setDeleteTarget(null);
+      setSuccessMessage(result?.message || 'Driver deleted successfully.');
+      if (drivers.length === 1 && page > 1) {
+        setPage((p) => Math.max(1, p - 1));
+      } else {
+        fetchDrivers();
+      }
+    } catch (err) {
+      setActionError(
+        err?.message || 'Unable to delete driver. Trip records may reference this driver.'
+      );
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   const handleStatusChange = (event) => {
     setStatusFilter(event.target.value);
     setPage(1);
@@ -225,6 +409,11 @@ export const DriversPage = () => {
 
   const handleCategoryChange = (event) => {
     setCategoryFilter(event.target.value);
+    setPage(1);
+  };
+
+  const handleComplianceChange = (event) => {
+    setComplianceFilter(event.target.value);
     setPage(1);
   };
 
@@ -243,6 +432,7 @@ export const DriversPage = () => {
     setDebouncedSearch('');
     setStatusFilter('');
     setCategoryFilter('');
+    setComplianceFilter('');
     setSortBy('createdAt');
     setSortOrder('desc');
     setPage(1);
@@ -253,11 +443,14 @@ export const DriversPage = () => {
     searchInput.trim() ||
     statusFilter ||
     categoryFilter ||
+    complianceFilter ||
     sortBy !== 'createdAt' ||
     sortOrder !== 'desc'
   );
 
-  const hasSearchOrFilterCriteria = Boolean(debouncedSearch || statusFilter || categoryFilter);
+  const hasSearchOrFilterCriteria = Boolean(
+    debouncedSearch || statusFilter || categoryFilter || complianceFilter
+  );
 
   const startRecord =
     pagination.totalRecords === 0 ? 0 : (pagination.page - 1) * pagination.limit + 1;
@@ -268,6 +461,111 @@ export const DriversPage = () => {
 
   const isUnauthorizedError = error?.status === 403;
 
+  const renderDriverActions = (driver, isMobile = false) => {
+    const isOnTrip = driver.status === 'On Trip';
+    const isUpdatingRow = updatingDriverId === driver._id;
+    const isBusy = isUpdatingRow || actionLoading;
+    const buttonSize = isMobile ? 'px-3 py-1.5' : 'px-2.5 py-1.5';
+
+    return (
+      <div className={`flex flex-wrap items-center ${isMobile ? 'justify-end' : 'justify-end'} gap-1.5`}>
+        <button
+          type="button"
+          onClick={() => handleOpenEditForm(driver)}
+          disabled={isOnTrip || isBusy}
+          title={isOnTrip ? 'Cannot edit driver while On Trip' : `Edit ${driver.name}`}
+          aria-label={`Edit ${driver.name}`}
+          className={`inline-flex items-center gap-1 ${buttonSize} rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed`}
+        >
+          <Pencil className="w-3 h-3" />
+          <span>{isOnTrip ? 'Locked (On Trip)' : 'Edit'}</span>
+        </button>
+
+        {driver.status === 'Available' && (
+          <button
+            type="button"
+            onClick={() => handleQuickStatusChange(driver, 'Off Duty')}
+            disabled={isBusy}
+            title={`Set ${driver.name} Off Duty`}
+            aria-label={`Set ${driver.name} Off Duty`}
+            className={`inline-flex items-center gap-1 ${buttonSize} rounded-lg text-xs font-medium bg-slate-800/80 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed`}
+          >
+            {isUpdatingRow ? (
+              <Loader2 className="w-3 h-3 animate-spin" />
+            ) : (
+              <UserMinus className="w-3 h-3" />
+            )}
+            <span>Set Off Duty</span>
+          </button>
+        )}
+
+        {driver.status === 'Off Duty' && (
+          <button
+            type="button"
+            onClick={() => handleQuickStatusChange(driver, 'Available')}
+            disabled={isBusy}
+            title={
+              driver.isLicenseExpired
+                ? `Cannot set ${driver.name} Available while licence is expired`
+                : `Set ${driver.name} Available`
+            }
+            aria-label={`Set ${driver.name} Available`}
+            className={`inline-flex items-center gap-1 ${buttonSize} rounded-lg text-xs font-medium bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/25 transition-colors disabled:opacity-40 disabled:cursor-not-allowed`}
+          >
+            {isUpdatingRow ? (
+              <Loader2 className="w-3 h-3 animate-spin" />
+            ) : (
+              <UserCheck className="w-3 h-3" />
+            )}
+            <span>Set Available</span>
+          </button>
+        )}
+
+        {(driver.status === 'Available' || driver.status === 'Off Duty') && (
+          <button
+            type="button"
+            onClick={() => handleOpenSuspendDialog(driver)}
+            disabled={isBusy}
+            title={`Suspend ${driver.name}`}
+            aria-label={`Suspend ${driver.name}`}
+            className={`inline-flex items-center gap-1 ${buttonSize} rounded-lg text-xs font-medium bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/25 transition-colors disabled:opacity-40 disabled:cursor-not-allowed`}
+          >
+            <Ban className="w-3 h-3" />
+            <span>Suspend</span>
+          </button>
+        )}
+
+        {driver.status === 'Suspended' && (
+          <button
+            type="button"
+            onClick={() => handleOpenReinstateDialog(driver)}
+            disabled={isBusy}
+            title={`Reinstate ${driver.name}`}
+            aria-label={`Reinstate ${driver.name}`}
+            className={`inline-flex items-center gap-1 ${buttonSize} rounded-lg text-xs font-medium bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 border border-sky-500/25 transition-colors disabled:opacity-40 disabled:cursor-not-allowed`}
+          >
+            <UserCheck className="w-3 h-3" />
+            <span>Reinstate</span>
+          </button>
+        )}
+
+        {!isOnTrip && (
+          <button
+            type="button"
+            onClick={() => handleOpenDeleteDialog(driver)}
+            disabled={isBusy}
+            title={`Delete ${driver.name}`}
+            aria-label={`Delete ${driver.name}`}
+            className={`inline-flex items-center gap-1 ${buttonSize} rounded-lg text-xs font-medium bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/25 transition-colors disabled:opacity-40 disabled:cursor-not-allowed`}
+          >
+            <Trash2 className="w-3 h-3" />
+            <span>Delete</span>
+          </button>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-6">
       {/* Page Header */}
@@ -275,7 +573,7 @@ export const DriversPage = () => {
         <div>
           <h1 className="text-2xl font-bold text-white tracking-tight">Driver Management</h1>
           <p className="text-xs text-slate-400 mt-1">
-            Monitor fleet drivers, licence categories, expiry schedules, and operational availability.
+            Monitor fleet drivers, licence compliance schedules, safety scores, and controlled availability transitions.
           </p>
         </div>
 
@@ -324,6 +622,27 @@ export const DriversPage = () => {
         </div>
       )}
 
+      {/* Action Error Feedback Banner */}
+      {actionErrorBanner && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-200 text-xs"
+        >
+          <div className="flex items-center gap-2.5">
+            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+            <span>{actionErrorBanner}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionErrorBanner(null)}
+            aria-label="Dismiss error"
+            className="p-1 rounded hover:bg-rose-500/20 text-rose-300 transition-colors"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Search, Filter & Sort Controls */}
       <section
         aria-label="Driver search and filters"
@@ -331,7 +650,7 @@ export const DriversPage = () => {
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
           {/* Search Input */}
-          <div className="lg:col-span-4 relative">
+          <div className="lg:col-span-3 relative">
             <label htmlFor="driver-search" className="sr-only">
               Search by driver name or licence number
             </label>
@@ -343,7 +662,7 @@ export const DriversPage = () => {
               type="text"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search driver name or licence..."
+              placeholder="Search name or licence..."
               maxLength={100}
               className="w-full pl-9 pr-8 py-2 rounded-lg bg-slate-950/80 border border-slate-800 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500"
             />
@@ -399,8 +718,28 @@ export const DriversPage = () => {
             </select>
           </div>
 
+          {/* Compliance Filter */}
+          <div className="lg:col-span-2">
+            <label htmlFor="driver-compliance-filter" className="sr-only">
+              Filter by licence compliance
+            </label>
+            <select
+              id="driver-compliance-filter"
+              value={complianceFilter}
+              onChange={handleComplianceChange}
+              className="w-full px-3 py-2 rounded-lg bg-slate-950/80 border border-slate-800 text-xs text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500"
+            >
+              <option value="">All Compliance</option>
+              {COMPLIANCE_STATUSES.map((status) => (
+                <option key={status} value={status}>
+                  {status}
+                </option>
+              ))}
+            </select>
+          </div>
+
           {/* Sort By & Direction */}
-          <div className="lg:col-span-3 flex items-center gap-2">
+          <div className="lg:col-span-2 flex items-center gap-2">
             <label htmlFor="driver-sort-by" className="sr-only">
               Sort drivers by
             </label>
@@ -408,7 +747,7 @@ export const DriversPage = () => {
               id="driver-sort-by"
               value={sortBy}
               onChange={handleSortByChange}
-              className="flex-1 px-3 py-2 rounded-lg bg-slate-950/80 border border-slate-800 text-xs text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500"
+              className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-slate-950/80 border border-slate-800 text-xs text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500"
             >
               {sortFields.map((field) => (
                 <option key={field.value} value={field.value}>
@@ -548,16 +887,15 @@ export const DriversPage = () => {
                 <thead>
                   <tr className="border-b border-slate-800 bg-slate-950/60 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                     <th scope="col" className="px-5 py-3.5">Driver Name</th>
-                    <th scope="col" className="px-5 py-3.5">Licence Number</th>
-                    <th scope="col" className="px-5 py-3.5">Licence Category</th>
-                    <th scope="col" className="px-5 py-3.5">Licence Expiry Date</th>
+                    <th scope="col" className="px-5 py-3.5">Licence</th>
+                    <th scope="col" className="px-5 py-3.5">Expiry &amp; Compliance</th>
                     {canViewContact && (
-                      <th scope="col" className="px-5 py-3.5">Contact Number</th>
+                      <th scope="col" className="px-5 py-3.5">Contact</th>
                     )}
                     {canViewSafetyScore && (
-                      <th scope="col" className="px-5 py-3.5 text-right">Safety Score</th>
+                      <th scope="col" className="px-5 py-3.5">Safety Score</th>
                     )}
-                    <th scope="col" className="px-5 py-3.5">Status</th>
+                    <th scope="col" className="px-5 py-3.5">Status &amp; Dispatch</th>
                     {canManageDrivers && (
                       <th scope="col" className="px-5 py-3.5 text-right">Actions</th>
                     )}
@@ -565,7 +903,11 @@ export const DriversPage = () => {
                 </thead>
                 <tbody className="divide-y divide-slate-800/70 text-xs">
                   {drivers.map((driver) => {
-                    const isOnTrip = driver.status === 'On Trip';
+                    const isIneligible = driver.isDispatchEligible === false;
+                    const ineligibilityTitle =
+                      driver.dispatchIneligibilityReasons?.join(' ') ||
+                      'Ineligible for dispatch';
+
                     return (
                       <tr
                         key={driver._id}
@@ -574,14 +916,22 @@ export const DriversPage = () => {
                         <td className="px-5 py-3.5 font-semibold text-white whitespace-nowrap">
                           {driver.name}
                         </td>
-                        <td className="px-5 py-3.5 font-mono text-slate-200 whitespace-nowrap">
-                          {driver.licenseNumber}
+                        <td className="px-5 py-3.5 whitespace-nowrap">
+                          <div className="font-mono text-slate-200">{driver.licenseNumber}</div>
+                          <div className="text-[11px] text-slate-400 mt-0.5">
+                            {driver.licenseCategory}
+                          </div>
                         </td>
-                        <td className="px-5 py-3.5 text-slate-300 whitespace-nowrap">
-                          {driver.licenseCategory}
-                        </td>
-                        <td className="px-5 py-3.5 text-slate-300 whitespace-nowrap">
-                          {formatExpiryDate(driver.licenseExpiryDate)}
+                        <td className="px-5 py-3.5">
+                          <div className="text-slate-200 font-medium mb-1 whitespace-nowrap">
+                            {formatExpiryDate(driver.licenseExpiryDate)}
+                          </div>
+                          <LicenseComplianceBadge
+                            licenseCompliance={driver.licenseCompliance}
+                            daysUntilExpiry={driver.daysUntilExpiry}
+                            isLicenseExpired={driver.isLicenseExpired}
+                            licenseWarningDays={driver.licenseWarningDays}
+                          />
                         </td>
                         {canViewContact && (
                           <td className="px-5 py-3.5 text-slate-300 font-mono whitespace-nowrap">
@@ -589,32 +939,27 @@ export const DriversPage = () => {
                           </td>
                         )}
                         {canViewSafetyScore && (
-                          <td className="px-5 py-3.5 text-slate-200 text-right font-mono whitespace-nowrap">
-                            {typeof driver.safetyScore === 'number'
-                              ? `${driver.safetyScore} / 100`
-                              : '—'}
+                          <td className="px-5 py-3.5 whitespace-nowrap">
+                            <SafetyScoreBar score={driver.safetyScore} />
                           </td>
                         )}
                         <td className="px-5 py-3.5 whitespace-nowrap">
-                          <StatusBadge status={driver.status} text={driver.status} />
+                          <div className="space-y-1.5">
+                            <StatusBadge status={driver.status} text={driver.status} />
+                            {isIneligible && (
+                              <div
+                                title={ineligibilityTitle}
+                                className="inline-flex items-center gap-1 text-[11px] text-rose-300/90"
+                              >
+                                <ShieldX className="w-3 h-3 text-rose-400 shrink-0" />
+                                <span>Dispatch ineligible</span>
+                              </div>
+                            )}
+                          </div>
                         </td>
                         {canManageDrivers && (
                           <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEditForm(driver)}
-                              disabled={isOnTrip}
-                              title={
-                                isOnTrip
-                                  ? 'Cannot edit driver while On Trip'
-                                  : `Edit ${driver.name}`
-                              }
-                              aria-label={`Edit ${driver.name}`}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                            >
-                              <Pencil className="w-3 h-3" />
-                              <span>Edit</span>
-                            </button>
+                            {renderDriverActions(driver, false)}
                           </td>
                         )}
                       </tr>
@@ -627,7 +972,11 @@ export const DriversPage = () => {
             {/* Mobile Card Presentation */}
             <div className="md:hidden divide-y divide-slate-800/80">
               {drivers.map((driver) => {
-                const isOnTrip = driver.status === 'On Trip';
+                const isIneligible = driver.isDispatchEligible === false;
+                const ineligibilityTitle =
+                  driver.dispatchIneligibilityReasons?.join(' ') ||
+                  'Ineligible for dispatch';
+
                 return (
                   <article key={driver._id} className="p-4 space-y-3">
                     <div className="flex items-start justify-between gap-3">
@@ -637,30 +986,45 @@ export const DriversPage = () => {
                           {driver.licenseNumber} &middot; {driver.licenseCategory}
                         </p>
                       </div>
-                      <StatusBadge status={driver.status} text={driver.status} size="xs" />
+                      <div className="flex flex-col items-end gap-1">
+                        <StatusBadge status={driver.status} text={driver.status} size="xs" />
+                        {isIneligible && (
+                          <span
+                            title={ineligibilityTitle}
+                            className="inline-flex items-center gap-1 text-[10px] text-rose-300/90"
+                          >
+                            <ShieldX className="w-3 h-3 text-rose-400" />
+                            <span>Dispatch ineligible</span>
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     <dl className="grid grid-cols-2 gap-2 pt-1 text-[11px]">
-                      <div className="rounded-lg bg-slate-950/60 border border-slate-800/80 p-2">
-                        <dt className="text-slate-500">Licence Expiry</dt>
-                        <dd className="text-slate-200 mt-0.5">
+                      <div className="col-span-2 rounded-lg bg-slate-950/60 border border-slate-800/80 p-2.5 space-y-1.5">
+                        <dt className="text-slate-500">Licence Expiry &amp; Compliance</dt>
+                        <dd className="text-slate-200 font-medium">
                           {formatExpiryDate(driver.licenseExpiryDate)}
                         </dd>
+                        <LicenseComplianceBadge
+                          licenseCompliance={driver.licenseCompliance}
+                          daysUntilExpiry={driver.daysUntilExpiry}
+                          isLicenseExpired={driver.isLicenseExpired}
+                          licenseWarningDays={driver.licenseWarningDays}
+                        />
                       </div>
                       {canViewSafetyScore && (
-                        <div className="rounded-lg bg-slate-950/60 border border-slate-800/80 p-2">
-                          <dt className="text-slate-500">Safety Score</dt>
-                          <dd className="text-slate-200 font-mono mt-0.5">
-                            {typeof driver.safetyScore === 'number'
-                              ? `${driver.safetyScore} / 100`
-                              : '—'}
+                        <div className="rounded-lg bg-slate-950/60 border border-slate-800/80 p-2.5">
+                          <dt className="text-slate-500 mb-1">Safety Score</dt>
+                          <dd>
+                            <SafetyScoreBar score={driver.safetyScore} />
                           </dd>
                         </div>
                       )}
                       {canViewContact && (
-                        <div className="col-span-2 rounded-lg bg-slate-950/60 border border-slate-800/80 p-2">
+                        <div className="rounded-lg bg-slate-950/60 border border-slate-800/80 p-2.5">
                           <dt className="text-slate-500">Contact Number</dt>
-                          <dd className="text-slate-200 font-mono mt-0.5">
+                          <dd className="text-slate-200 font-mono mt-1">
                             {driver.contactNumber || '—'}
                           </dd>
                         </div>
@@ -668,21 +1032,8 @@ export const DriversPage = () => {
                     </dl>
 
                     <PermissionGuard permission="drivers:manage">
-                      <div className="pt-1 flex justify-end">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenEditForm(driver)}
-                          disabled={isOnTrip}
-                          title={
-                            isOnTrip
-                              ? 'Cannot edit driver while On Trip'
-                              : `Edit ${driver.name}`
-                          }
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                        >
-                          <Pencil className="w-3 h-3" />
-                          <span>{isOnTrip ? 'Locked (On Trip)' : 'Edit Driver'}</span>
-                        </button>
+                      <div className="pt-1">
+                        {renderDriverActions(driver, true)}
                       </div>
                     </PermissionGuard>
                   </article>
@@ -728,13 +1079,121 @@ export const DriversPage = () => {
         )}
       </section>
 
-      {/* Reusable Driver Create / Edit Modal */}
+      {/* Reusable Driver Create / Edit Modal & Action Confirmations */}
       <PermissionGuard permission="drivers:manage">
         <DriverForm
           isOpen={isFormOpen}
           initialDriver={editingDriver}
           onClose={handleCloseForm}
           onSuccess={handleFormSuccess}
+        />
+
+        {/* Suspension Confirmation Dialog */}
+        <ConfirmDialog
+          isOpen={Boolean(suspendTarget)}
+          title="Suspend Driver"
+          description={
+            suspendTarget
+              ? `Are you sure you want to suspend ${suspendTarget.name} (${suspendTarget.licenseNumber})?`
+              : ''
+          }
+          warningNote="Suspending immediately marks this driver as Suspended and blocks dispatch eligibility while preserving all historical trip records. You may reinstate them later through an authorized reinstatement action."
+          confirmLabel={actionLoading ? 'Suspending...' : 'Confirm Suspension'}
+          confirmVariant="amber"
+          isLoading={actionLoading}
+          error={actionError}
+          onConfirm={handleConfirmSuspend}
+          onClose={() => {
+            if (!actionLoading) {
+              setSuspendTarget(null);
+              setActionError(null);
+            }
+          }}
+        />
+
+        {/* Reinstatement Confirmation Dialog */}
+        <ConfirmDialog
+          isOpen={Boolean(reinstateTarget)}
+          title="Reinstate Driver"
+          description={
+            reinstateTarget
+              ? `Choose the target operational status for reinstating ${reinstateTarget.name} (${reinstateTarget.licenseNumber}):`
+              : ''
+          }
+          warningNote={
+            reinstateTarget?.isLicenseExpired && reinstateStatus === 'Available'
+              ? 'This driver currently has an expired licence. Restoring to Available requires renewing the licence expiry date first; choose Off Duty or renew the licence before marking Available.'
+              : 'Restoring a driver to Available verifies valid licence compliance and absence of conflicting active trip assignments.'
+          }
+          confirmLabel={actionLoading ? 'Reinstating...' : `Reinstate as ${reinstateStatus}`}
+          confirmVariant="emerald"
+          isLoading={actionLoading}
+          error={actionError}
+          onConfirm={handleConfirmReinstate}
+          onClose={() => {
+            if (!actionLoading) {
+              setReinstateTarget(null);
+              setActionError(null);
+            }
+          }}
+        >
+          <fieldset className="space-y-2">
+            <legend className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+              Reinstatement Status
+            </legend>
+            <div className="grid grid-cols-1 gap-2">
+              {REINSTATEMENT_OPTIONS.map((option) => (
+                <label
+                  key={option.value}
+                  className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors ${
+                    reinstateStatus === option.value
+                      ? 'bg-sky-500/10 border-sky-500/40 text-white'
+                      : 'bg-slate-950/60 border-slate-800 text-slate-300 hover:border-slate-700'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="reinstate-status"
+                    value={option.value}
+                    checked={reinstateStatus === option.value}
+                    onChange={() => {
+                      setReinstateStatus(option.value);
+                      setActionError(null);
+                    }}
+                    disabled={actionLoading}
+                    className="mt-0.5 accent-sky-500"
+                  />
+                  <div>
+                    <div className="text-xs font-semibold">{option.label}</div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">{option.hint}</div>
+                  </div>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        </ConfirmDialog>
+
+        {/* Permanent Deletion Confirmation Dialog */}
+        <ConfirmDialog
+          isOpen={Boolean(deleteTarget)}
+          title="Delete Driver Permanently"
+          description={
+            deleteTarget
+              ? `Are you sure you want to permanently delete ${deleteTarget.name} (${deleteTarget.licenseNumber}) from Driver Management?`
+              : ''
+          }
+          warningNote="This action permanently deletes the driver record and cannot be undone. Deletion is blocked automatically if this driver is On Trip or referenced by any trip history."
+          confirmLabel={actionLoading ? 'Deleting...' : 'Delete Permanently'}
+          confirmVariant="danger"
+          isLoading={actionLoading}
+          error={actionError}
+          onConfirm={handleConfirmDelete}
+          onClose={() => {
+            if (!actionLoading) {
+              setDeleteTarget(null);
+              setActionError(null);
+            }
+          }}
         />
       </PermissionGuard>
     </div>

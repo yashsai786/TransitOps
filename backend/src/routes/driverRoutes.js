@@ -4,6 +4,7 @@ import {
   getDriverById,
   createDriver,
   updateDriver,
+  updateDriverStatus,
   deleteDriver
 } from '../controllers/driverController.js';
 import { authenticateToken } from '../middleware/authMiddleware.js';
@@ -47,6 +48,12 @@ router.put(
   '/:id',
   requirePermission(PERMISSIONS.DRIVERS_MANAGE),
   updateDriver
+);
+
+router.patch(
+  '/:id/status',
+  requirePermission(PERMISSIONS.DRIVERS_MANAGE),
+  updateDriverStatus
 );
 
 router.delete(

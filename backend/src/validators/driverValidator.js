@@ -342,6 +342,43 @@ export const validateUpdateDriverPayload = (body) => {
 };
 
 /**
+ * Validate payload for PATCH /api/drivers/:id/status.
+ * Allows only the target status field; service layer enforces transition rules and 409 conflicts.
+ * @param {Object} body
+ * @returns {string}
+ */
+export const validateUpdateDriverStatusPayload = (body) => {
+  if (!isPlainObject(body)) {
+    throw new AppError('Request body must be a valid JSON object.', 400, 'VALIDATION_ERROR');
+  }
+
+  const keys = Object.keys(body);
+  const unexpectedFields = keys.filter((field) => field !== 'status');
+  if (unexpectedFields.length > 0) {
+    throw new AppError(
+      `Unexpected field(s) provided: ${unexpectedFields.join(', ')}. Only "status" is permitted.`,
+      400,
+      'INVALID_FIELDS'
+    );
+  }
+
+  if (typeof body.status !== 'string' || body.status.trim().length === 0) {
+    throw new AppError('Target driver status is required.', 400, 'VALIDATION_ERROR');
+  }
+
+  const normalizedStatus = body.status.trim();
+  if (!ALLOWED_DRIVER_STATUSES.includes(normalizedStatus)) {
+    throw new AppError(
+      `Status must be one of: ${ALLOWED_DRIVER_STATUSES.join(', ')}.`,
+      400,
+      'VALIDATION_ERROR'
+    );
+  }
+
+  return normalizedStatus;
+};
+
+/**
  * Validate and normalize query parameters for GET /api/drivers.
  * Blocks operator injection, regex injection, and invalid filters/pagination/sort fields.
  * @param {Object} query

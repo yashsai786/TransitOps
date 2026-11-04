@@ -136,9 +136,43 @@ export const updateDriver = async (id, data) => {
   };
 };
 
+/**
+ * Transition a driver status via PATCH /api/drivers/:id/status.
+ * Backend enforces valid transitions, expiry rules, and active trip safeguards.
+ * @param {string} id
+ * @param {string} status - 'Available' | 'Off Duty' | 'Suspended'
+ * @returns {Promise<{ driver: Object, message: string }>}
+ */
+export const updateDriverStatus = async (id, status) => {
+  const response = await apiClient.patch(`/drivers/${encodeURIComponent(id)}/status`, {
+    status
+  });
+
+  return {
+    driver: response.data?.data?.driver || null,
+    message: response.data?.message || `Driver status updated to ${status}.`
+  };
+};
+
+/**
+ * Permanently delete an unused driver record via DELETE /api/drivers/:id.
+ * @param {string} id
+ * @returns {Promise<{ driver: Object, message: string }>}
+ */
+export const deleteDriver = async (id) => {
+  const response = await apiClient.delete(`/drivers/${encodeURIComponent(id)}`);
+
+  return {
+    driver: response.data?.data?.driver || null,
+    message: response.data?.message || 'Driver deleted successfully.'
+  };
+};
+
 export default {
   getDrivers,
   getDriverById,
   createDriver,
-  updateDriver
+  updateDriver,
+  updateDriverStatus,
+  deleteDriver
 };

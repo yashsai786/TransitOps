@@ -4,6 +4,7 @@ import {
   validateDriverId,
   validateCreateDriverPayload,
   validateUpdateDriverPayload,
+  validateUpdateDriverStatusPayload,
   validateDriverQueryParams
 } from '../validators/driverValidator.js';
 
@@ -88,6 +89,28 @@ export const updateDriver = async (req, res, next) => {
     res.status(200).json({
       success: true,
       message: 'Driver updated successfully.',
+      data: {
+        driver
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * PATCH /api/drivers/:id/status
+ * Execute a controlled driver status transition (Off Duty, Available, Suspended, Reinstatement).
+ */
+export const updateDriverStatus = async (req, res, next) => {
+  try {
+    const driverId = validateDriverId(req.params.id);
+    const targetStatus = validateUpdateDriverStatusPayload(req.body);
+    const driver = await driverService.updateDriverStatus(driverId, targetStatus);
+
+    res.status(200).json({
+      success: true,
+      message: `Driver status updated to ${driver.status}.`,
       data: {
         driver
       }
