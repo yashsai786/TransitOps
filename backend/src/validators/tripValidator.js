@@ -1,0 +1,366 @@
+import mongoose from 'mongoose';
+import { AppError } from '../utils/AppError.js';
+
+export const ALLOWED_TRIP_STATUSES = [
+  'Draft',
+  'Dispatched',
+  'Completed',
+  'Cancelled'
+];
+
+export const ALLOWED_TRIP_SORT_FIELDS = [
+  'createdAt',
+  'updatedAt',
+  'source',
+  'destination',
+  'cargoWeight',
+  'plannedDistance',
+  'status'
+];
+
+export const ALLOWED_SORT_ORDERS = ['asc', 'desc'];
+
+const ALLOWED_QUERY_PARAMS = [
+  'search',
+  'status',
+  'vehicleId',
+  'driverId',
+  'page',
+  'limit',
+  'sortBy',
+  'sortOrder'
+];
+
+const CREATE_ALLOWED_FIELDS = [
+  'source',
+  'destination',
+  'vehicle',
+  'driver',
+  'cargoWeight',
+  'plannedDistance',
+  'status'
+];
+
+const UPDATE_ALLOWED_FIELDS = [
+  'source',
+  'destination',
+  'vehicle',
+  'driver',
+  'cargoWeight',
+  'plannedDistance'
+];
+
+const MAX_LOCATION_LENGTH = 200;
+const MAX_SEARCH_LENGTH = 100;
+const DEFAULT_PAGE = 1;
+const DEFAULT_LIMIT = 10;
+const MAX_LIMIT = 100;
+
+const isPlainObject = (value) => {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+};
+
+const isFiniteNumber = (value) => {
+  return typeof value === 'number' && Number.isFinite(value);
+};
+
+const escapeRegExp = (value) => {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+};
+
+const parsePositiveInteger = (rawValue, fieldName) => {
+  if (typeof rawValue !== 'string' || !/^\d+$/.test(rawValue.trim())) {
+    throw new AppError(`${fieldName} must be a positive integer.`, 400, 'VALIDATION_ERROR');
+  }
+  const parsed = Number.parseInt(rawValue.trim(), 10);
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
+    throw new AppError(`${fieldName} must be a positive integer.`, 400, 'VALIDATION_ERROR');
+  }
+  return parsed;
+};
+
+const validateObjectId = (id, label = 'ID') => {
+  if (
+    typeof id !== 'string' ||
+    !/^[a-fA-F0-9]{24}$/.test(id.trim()) ||
+    !mongoose.Types.ObjectId.isValid(id.trim())
+  ) {
+    throw new AppError(`Invalid ${label} format.`, 400, 'INVALID_OBJECT_ID');
+  }
+  return id.trim();
+};
+
+const validateLocation = (value, fieldName) => {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new AppError(`${fieldName} is required.`, 400, 'VALIDATION_ERROR');
+  }
+  const trimmed = value.trim();
+  if (trimmed.length > MAX_LOCATION_LENGTH) {
+    throw new AppError(
+      `${fieldName} cannot exceed ${MAX_LOCATION_LENGTH} characters.`,
+      400,
+      'VALIDATION_ERROR'
+    );
+  }
+  return trimmed;
+};
+
+const validateCargoWeight = (value) => {
+  if (!isFiniteNumber(value) || value <= 0) {
+    throw new AppError(
+      'Cargo weight must be a finite positive number (greater than 0 kg).',
+      400,
+      'VALIDATION_ERROR'
+    );
+  }
+  return value;
+};
+
+const validatePlannedDistance = (value) => {
+  if (!isFiniteNumber(value) || value < 0) {
+    throw new AppError(
+      'Planned distance must be a finite non-negative number.',
+      400,
+      'VALIDATION_ERROR'
+    );
+  }
+  return value;
+};
+
+/**
+ * Validate MongoDB ObjectId route parameter for trips.
+ * @param {string} id
+ * @returns {string}
+ */
+export const validateTripId = (id) => {
+  return validateObjectId(id, 'trip ID');
+};
+
+/**
+ * Validate and normalize payload for creating a Draft trip.
+ * Rejects non-Draft initial status, arbitrary finalOdometer/fuelConsumed inputs, and unexpected fields.
+ * @param {Object} body
+ * @returns {Object}
+ */
+export const validateCreateTripPayload = (body) => {
+  if (!isPlainObject(body)) {
+    throw new AppError('Request body must be a valid JSON object.', 400, 'VALIDATION_ERROR');
+  }
+
+  const unexpectedFields = Object.keys(body).filter(
+    (field) => !CREATE_ALLOWED_FIELDS.includes(field)
+  );
+  if (unexpectedFields.length > 0) {
+    throw new AppError(
+      `Unexpected or disallowed field(s) provided: ${unexpectedFields.join(', ')}.`,
+      400,
+      'INVALID_FIELDS'
+    );
+  }
+
+  if (Object.prototype.hasOwnProperty.call(body, 'status') && body.status !== undefined) {
+    if (typeof body.status !== 'string' || body.status.trim() !== 'Draft') {
+      throw new AppError(
+        'New trips must begin with Draft status and cannot be created as Dispatched, Completed, or Cancelled.',
+        400,
+        'INVALID_INITIAL_STATUS'
+      );
+    }
+  }
+
+  const source = validateLocation(body.source, 'Source location');
+  const destination = validateLocation(body.destination, 'Destination location');
+  const vehicle = validateObjectId(body.vehicle, 'vehicle ID');
+  const driver = validateObjectId(body.driver, 'driver ID');
+  const cargoWeight = validateCargoWeight(body.cargoWeight);
+  const plannedDistance =
+    body.plannedDistance !== undefined ? validatePlannedDistance(body.plannedDistance) : 0;
+
+  return {
+    source,
+    destination,
+    vehicle,
+    driver,
+    cargoWeight,
+    plannedDistance,
+    status: 'Draft'
+  };
+};
+
+/**
+ * Validate and normalize payload for updating a Draft trip.
+ * Rejects direct status changes, finalOdometer/fuelConsumed edits, and unexpected fields.
+ * @param {Object} body
+ * @returns {Object}
+ */
+export const validateUpdateTripPayload = (body) => {
+  if (!isPlainObject(body)) {
+    throw new AppError('Request body must be a valid JSON object.', 400, 'VALIDATION_ERROR');
+  }
+
+  if (Object.prototype.hasOwnProperty.call(body, 'status')) {
+    throw new AppError(
+      'Trip lifecycle status cannot be changed directly through this endpoint.',
+      400,
+      'STATUS_CHANGE_NOT_ALLOWED'
+    );
+  }
+
+  const keys = Object.keys(body);
+  if (keys.length === 0) {
+    throw new AppError(
+      'At least one editable trip field must be provided for update.',
+      400,
+      'VALIDATION_ERROR'
+    );
+  }
+
+  const unexpectedFields = keys.filter(
+    (field) => !UPDATE_ALLOWED_FIELDS.includes(field)
+  );
+  if (unexpectedFields.length > 0) {
+    throw new AppError(
+      `Unexpected or non-editable field(s) provided: ${unexpectedFields.join(', ')}.`,
+      400,
+      'INVALID_FIELDS'
+    );
+  }
+
+  const updates = {};
+
+  if (Object.prototype.hasOwnProperty.call(body, 'source')) {
+    updates.source = validateLocation(body.source, 'Source location');
+  }
+  if (Object.prototype.hasOwnProperty.call(body, 'destination')) {
+    updates.destination = validateLocation(body.destination, 'Destination location');
+  }
+  if (Object.prototype.hasOwnProperty.call(body, 'vehicle')) {
+    updates.vehicle = validateObjectId(body.vehicle, 'vehicle ID');
+  }
+  if (Object.prototype.hasOwnProperty.call(body, 'driver')) {
+    updates.driver = validateObjectId(body.driver, 'driver ID');
+  }
+  if (Object.prototype.hasOwnProperty.call(body, 'cargoWeight')) {
+    updates.cargoWeight = validateCargoWeight(body.cargoWeight);
+  }
+  if (Object.prototype.hasOwnProperty.call(body, 'plannedDistance')) {
+    updates.plannedDistance = validatePlannedDistance(body.plannedDistance);
+  }
+
+  return updates;
+};
+
+/**
+ * Validate and normalize query parameters for GET /api/trips.
+ * Blocks operator injection, regex injection, and invalid filters/pagination/sort fields.
+ * @param {Object} query
+ * @returns {Object}
+ */
+export const validateTripQueryParams = (query = {}) => {
+  if (!isPlainObject(query)) {
+    throw new AppError('Invalid query parameters.', 400, 'VALIDATION_ERROR');
+  }
+
+  const queryKeys = Object.keys(query);
+  const unexpectedParams = queryKeys.filter((key) => !ALLOWED_QUERY_PARAMS.includes(key));
+  if (unexpectedParams.length > 0) {
+    throw new AppError(
+      `Unsupported query parameter(s): ${unexpectedParams.join(', ')}.`,
+      400,
+      'INVALID_QUERY_PARAMETERS'
+    );
+  }
+
+  for (const key of queryKeys) {
+    if (query[key] !== undefined && typeof query[key] !== 'string') {
+      throw new AppError(
+        `Query parameter "${key}" must be a plain string value.`,
+        400,
+        'INVALID_QUERY_PARAMETERS'
+      );
+    }
+  }
+
+  const options = {
+    page: DEFAULT_PAGE,
+    limit: DEFAULT_LIMIT,
+    sortBy: 'createdAt',
+    sortOrder: 'desc'
+  };
+
+  if (query.search !== undefined) {
+    const trimmedSearch = query.search.trim();
+    if (trimmedSearch.length > MAX_SEARCH_LENGTH) {
+      throw new AppError(
+        `Search query cannot exceed ${MAX_SEARCH_LENGTH} characters.`,
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    if (trimmedSearch.length > 0) {
+      options.search = escapeRegExp(trimmedSearch);
+    }
+  }
+
+  if (query.status !== undefined && query.status.trim() !== '') {
+    const trimmedStatus = query.status.trim();
+    if (!ALLOWED_TRIP_STATUSES.includes(trimmedStatus)) {
+      throw new AppError(
+        `Status filter must be one of: ${ALLOWED_TRIP_STATUSES.join(', ')}.`,
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    options.status = trimmedStatus;
+  }
+
+  if (query.vehicleId !== undefined && query.vehicleId.trim() !== '') {
+    options.vehicleId = validateObjectId(query.vehicleId, 'vehicleId');
+  }
+
+  if (query.driverId !== undefined && query.driverId.trim() !== '') {
+    options.driverId = validateObjectId(query.driverId, 'driverId');
+  }
+
+  if (query.sortBy !== undefined && query.sortBy.trim() !== '') {
+    const trimmedSortBy = query.sortBy.trim();
+    if (!ALLOWED_TRIP_SORT_FIELDS.includes(trimmedSortBy)) {
+      throw new AppError(
+        `sortBy must be one of: ${ALLOWED_TRIP_SORT_FIELDS.join(', ')}.`,
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    options.sortBy = trimmedSortBy;
+  }
+
+  if (query.sortOrder !== undefined && query.sortOrder.trim() !== '') {
+    const normalizedOrder = query.sortOrder.trim().toLowerCase();
+    if (!ALLOWED_SORT_ORDERS.includes(normalizedOrder)) {
+      throw new AppError(
+        `sortOrder must be one of: ${ALLOWED_SORT_ORDERS.join(', ')}.`,
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    options.sortOrder = normalizedOrder;
+  }
+
+  if (query.page !== undefined && query.page.trim() !== '') {
+    options.page = parsePositiveInteger(query.page, 'page');
+  }
+
+  if (query.limit !== undefined && query.limit.trim() !== '') {
+    const parsedLimit = parsePositiveInteger(query.limit, 'limit');
+    if (parsedLimit > MAX_LIMIT) {
+      throw new AppError(
+        `limit cannot exceed ${MAX_LIMIT}.`,
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    options.limit = parsedLimit;
+  }
+
+  return options;
+};

@@ -1,0 +1,113 @@
+import * as tripService from '../services/tripService.js';
+import {
+  validateTripId,
+  validateCreateTripPayload,
+  validateUpdateTripPayload,
+  validateTripQueryParams
+} from '../validators/tripValidator.js';
+
+/**
+ * GET /api/trips
+ * Retrieve trips with search, filtering, sorting, pagination, and populated references.
+ */
+export const getTrips = async (req, res, next) => {
+  try {
+    const queryOptions = validateTripQueryParams(req.query);
+    const { trips, pagination } = await tripService.getAllTrips(queryOptions);
+
+    res.status(200).json({
+      success: true,
+      count: trips.length,
+      data: {
+        trips,
+        pagination
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * GET /api/trips/:id
+ * Retrieve a single trip by ID with populated vehicle and driver details.
+ */
+export const getTripById = async (req, res, next) => {
+  try {
+    const tripId = validateTripId(req.params.id);
+    const trip = await tripService.getTripById(tripId);
+
+    res.status(200).json({
+      success: true,
+      data: {
+        trip
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/trips
+ * Create a new Draft trip.
+ */
+export const createTrip = async (req, res, next) => {
+  try {
+    const validatedData = validateCreateTripPayload(req.body);
+    const trip = await tripService.createTrip(validatedData);
+
+    res.status(201).json({
+      success: true,
+      message: 'Draft trip created successfully.',
+      data: {
+        trip
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * PUT /api/trips/:id
+ * Update editable fields of a Draft trip.
+ */
+export const updateTrip = async (req, res, next) => {
+  try {
+    const tripId = validateTripId(req.params.id);
+    const updates = validateUpdateTripPayload(req.body);
+    const trip = await tripService.updateTrip(tripId, updates);
+
+    res.status(200).json({
+      success: true,
+      message: 'Trip updated successfully.',
+      data: {
+        trip
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * DELETE /api/trips/:id
+ * Permanently delete an unused Draft trip.
+ */
+export const deleteTrip = async (req, res, next) => {
+  try {
+    const tripId = validateTripId(req.params.id);
+    const deletedTrip = await tripService.deleteTrip(tripId);
+
+    res.status(200).json({
+      success: true,
+      message: 'Trip deleted successfully.',
+      data: {
+        trip: deletedTrip
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+};

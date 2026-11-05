@@ -3,6 +3,7 @@ import healthRoutes from './healthRoutes.js';
 import authRoutes from './authRoutes.js';
 import vehicleRoutes from './vehicleRoutes.js';
 import driverRoutes from './driverRoutes.js';
+import tripRoutes from './tripRoutes.js';
 
 const apiRouter = Router();
 
@@ -17,6 +18,9 @@ apiRouter.use('/vehicles', vehicleRoutes);
 
 // Driver Management
 apiRouter.use('/drivers', driverRoutes);
+
+// Trip Management
+apiRouter.use('/trips', tripRoutes);
 
 // Base API route
 apiRouter.get('/', (req, res) => {
@@ -49,7 +53,15 @@ apiRouter.get('/', (req, res) => {
         getById: 'GET /api/drivers/:id',
         create: 'POST /api/drivers',
         update: 'PUT /api/drivers/:id',
+        updateStatus: 'PATCH /api/drivers/:id/status',
         delete: 'DELETE /api/drivers/:id'
+      },
+      trips: {
+        list: 'GET /api/trips',
+        getById: 'GET /api/trips/:id',
+        create: 'POST /api/trips',
+        update: 'PUT /api/trips/:id',
+        delete: 'DELETE /api/trips/:id'
       }
     }
   });
