@@ -1,5 +1,7 @@
 import mongoose from 'mongoose';
 import { AppError } from '../utils/AppError.js';
+import { ALLOWED_VEHICLE_TYPES } from './vehicleValidator.js';
+import { validateLicenseCategory } from './driverValidator.js';
 
 export const ALLOWED_TRIP_STATUSES = [
   'Draft',
@@ -360,6 +362,118 @@ export const validateTripQueryParams = (query = {}) => {
       );
     }
     options.limit = parsedLimit;
+  }
+
+  return options;
+};
+
+const ELIGIBLE_VEHICLES_QUERY_PARAMS = ['cargoWeight', 'type', 'search', 'page', 'limit'];
+const ELIGIBLE_DRIVERS_QUERY_PARAMS = ['search', 'licenseCategory', 'page', 'limit'];
+
+const validateCommonLookupParams = (query, allowedParams) => {
+  if (!isPlainObject(query)) {
+    throw new AppError('Invalid query parameters.', 400, 'VALIDATION_ERROR');
+  }
+
+  const queryKeys = Object.keys(query);
+  const unexpectedParams = queryKeys.filter((key) => !allowedParams.includes(key));
+  if (unexpectedParams.length > 0) {
+    throw new AppError(
+      `Unsupported query parameter(s): ${unexpectedParams.join(', ')}.`,
+      400,
+      'INVALID_QUERY_PARAMETERS'
+    );
+  }
+
+  for (const key of queryKeys) {
+    if (query[key] !== undefined && typeof query[key] !== 'string') {
+      throw new AppError(
+        `Query parameter "${key}" must be a plain string value.`,
+        400,
+        'INVALID_QUERY_PARAMETERS'
+      );
+    }
+  }
+
+  const options = {
+    page: DEFAULT_PAGE,
+    limit: DEFAULT_LIMIT
+  };
+
+  if (query.search !== undefined) {
+    const trimmedSearch = query.search.trim();
+    if (trimmedSearch.length > MAX_SEARCH_LENGTH) {
+      throw new AppError(
+        `Search query cannot exceed ${MAX_SEARCH_LENGTH} characters.`,
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    if (trimmedSearch.length > 0) {
+      options.search = escapeRegExp(trimmedSearch);
+    }
+  }
+
+  if (query.page !== undefined && query.page.trim() !== '') {
+    options.page = parsePositiveInteger(query.page, 'page');
+  }
+
+  if (query.limit !== undefined && query.limit.trim() !== '') {
+    const parsedLimit = parsePositiveInteger(query.limit, 'limit');
+    if (parsedLimit > MAX_LIMIT) {
+      throw new AppError(`limit cannot exceed ${MAX_LIMIT}.`, 400, 'VALIDATION_ERROR');
+    }
+    options.limit = parsedLimit;
+  }
+
+  return options;
+};
+
+/**
+ * Validate query parameters for GET /api/trips/eligible-vehicles.
+ * @param {Object} query
+ * @returns {Object}
+ */
+export const validateEligibleVehiclesQueryParams = (query = {}) => {
+  const options = validateCommonLookupParams(query, ELIGIBLE_VEHICLES_QUERY_PARAMS);
+
+  if (query.type !== undefined && query.type.trim() !== '') {
+    const trimmedType = query.type.trim();
+    if (!ALLOWED_VEHICLE_TYPES.includes(trimmedType)) {
+      throw new AppError(
+        `Vehicle type must be one of: ${ALLOWED_VEHICLE_TYPES.join(', ')}.`,
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    options.type = trimmedType;
+  }
+
+  if (query.cargoWeight !== undefined && query.cargoWeight.trim() !== '') {
+    const parsedWeight = Number(query.cargoWeight.trim());
+    if (!Number.isFinite(parsedWeight) || parsedWeight <= 0) {
+      throw new AppError(
+        'cargoWeight must be a finite positive number.',
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    options.cargoWeight = parsedWeight;
+  }
+
+  return options;
+};
+
+/**
+ * Validate query parameters for GET /api/trips/eligible-drivers.
+ * @param {Object} query
+ * @returns {Object}
+ */
+export const validateEligibleDriversQueryParams = (query = {}) => {
+  const options = validateCommonLookupParams(query, ELIGIBLE_DRIVERS_QUERY_PARAMS);
+
+  if (query.licenseCategory !== undefined && query.licenseCategory.trim() !== '') {
+    options.licenseCategory = validateLicenseCategory(query.licenseCategory);
   }
 
   return options;

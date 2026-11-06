@@ -58,6 +58,8 @@ apiRouter.get('/', (req, res) => {
       },
       trips: {
         list: 'GET /api/trips',
+        eligibleVehicles: 'GET /api/trips/eligible-vehicles',
+        eligibleDrivers: 'GET /api/trips/eligible-drivers',
         getById: 'GET /api/trips/:id',
         create: 'POST /api/trips',
         update: 'PUT /api/trips/:id',

@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import {
   getTrips,
+  getEligibleVehicles,
+  getEligibleDrivers,
   getTripById,
   createTrip,
   updateTrip,
@@ -14,6 +16,27 @@ const router = Router();
 
 // All trip endpoints require authenticated JWT before authorization
 router.use(authenticateToken);
+
+// Static resource lookup routes must be registered before dynamic /:id routes
+router.get(
+  '/eligible-vehicles',
+  requireAnyPermission(
+    PERMISSIONS.TRIPS_CREATE,
+    PERMISSIONS.TRIPS_DISPATCH,
+    PERMISSIONS.TRIPS_MANAGE
+  ),
+  getEligibleVehicles
+);
+
+router.get(
+  '/eligible-drivers',
+  requireAnyPermission(
+    PERMISSIONS.TRIPS_CREATE,
+    PERMISSIONS.TRIPS_DISPATCH,
+    PERMISSIONS.TRIPS_MANAGE
+  ),
+  getEligibleDrivers
+);
 
 router.get(
   '/',

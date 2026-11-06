@@ -3,8 +3,54 @@ import {
   validateTripId,
   validateCreateTripPayload,
   validateUpdateTripPayload,
-  validateTripQueryParams
+  validateTripQueryParams,
+  validateEligibleVehiclesQueryParams,
+  validateEligibleDriversQueryParams
 } from '../validators/tripValidator.js';
+
+/**
+ * GET /api/trips/eligible-vehicles
+ * Retrieve vehicles eligible for trip assignment with optional filtering and pagination.
+ */
+export const getEligibleVehicles = async (req, res, next) => {
+  try {
+    const queryOptions = validateEligibleVehiclesQueryParams(req.query);
+    const { vehicles, pagination } = await tripService.getEligibleVehicles(queryOptions);
+
+    res.status(200).json({
+      success: true,
+      count: vehicles.length,
+      data: {
+        vehicles,
+        pagination
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * GET /api/trips/eligible-drivers
+ * Retrieve drivers eligible for trip assignment with optional filtering and pagination.
+ */
+export const getEligibleDrivers = async (req, res, next) => {
+  try {
+    const queryOptions = validateEligibleDriversQueryParams(req.query);
+    const { drivers, pagination } = await tripService.getEligibleDrivers(queryOptions);
+
+    res.status(200).json({
+      success: true,
+      count: drivers.length,
+      data: {
+        drivers,
+        pagination
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
 
 /**
  * GET /api/trips

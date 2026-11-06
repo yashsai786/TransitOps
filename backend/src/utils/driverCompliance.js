@@ -153,6 +153,18 @@ export const buildComplianceDateFilter = (
 };
 
 /**
+ * Build MongoDB query filter for non-expired licences (Valid or Expiring Soon)
+ * using the indexed licenseExpiryDate field and centralized calendar-date policy.
+ *
+ * @param {Date} [referenceDate=new Date()]
+ * @returns {Object}
+ */
+export const buildNonExpiredLicenseFilter = (referenceDate = new Date()) => {
+  const todayStartMs = toCalendarUtcMidnightMs(referenceDate);
+  return { licenseExpiryDate: { $gte: new Date(todayStartMs) } };
+};
+
+/**
  * Attach derived compliance and dispatch-eligibility telemetry to a plain driver object.
  * Uses the centralized compliance and eligibility evaluators so rules are never duplicated.
  * @param {Object} driver

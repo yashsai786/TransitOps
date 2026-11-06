@@ -1,13 +1,21 @@
 import Trip from '../models/Trip.js';
 import Vehicle from '../models/Vehicle.js';
 import Driver from '../models/Driver.js';
+import MaintenanceLog from '../models/MaintenanceLog.js';
 import FuelLog from '../models/FuelLog.js';
 import Expense from '../models/Expense.js';
 import { AppError } from '../utils/AppError.js';
-import { evaluateLicenseCompliance } from '../utils/driverCompliance.js';
+import {
+  evaluateLicenseCompliance,
+  evaluateDriverEligibility,
+  buildNonExpiredLicenseFilter
+} from '../utils/driverCompliance.js';
 
 const VEHICLE_POPULATE_SELECT = 'registrationNumber model type maxLoadCapacity status';
 const DRIVER_POPULATE_SELECT = 'name licenseCategory licenseExpiryDate status';
+const ELIGIBLE_VEHICLE_SELECT = 'registrationNumber model type maxLoadCapacity odometer status';
+const ELIGIBLE_DRIVER_SELECT = 'name licenseCategory licenseExpiryDate safetyScore status';
+const ACTIVE_MAINTENANCE_STATUSES = ['Scheduled', 'In Progress'];
 
 /**
  * Translate Mongoose persistence errors into safe client-friendly AppErrors.
@@ -277,4 +285,242 @@ export const deleteTrip = async (id) => {
   }
 
   return deleted;
+};
+
+/**
+ * Reusable vehicle dispatch-eligibility evaluator.
+ * Lookup is not a reservation; future dispatch must revalidate atomically.
+ *
+ * @param {string | Object} vehicleOrId
+ * @param {{ cargoWeight?: number }} [options]
+ * @returns {Promise<{ eligible: boolean, vehicle: Object | null, reasons: string[], code?: string }>}
+ */
+export const validateVehicleEligibility = async (vehicleOrId, { cargoWeight } = {}) => {
+  const isObject = Boolean(vehicleOrId) && typeof vehicleOrId === 'object' && vehicleOrId._id;
+  const vehicleId = isObject ? String(vehicleOrId._id) : String(vehicleOrId);
+
+  const [vehicle, dispatchedTrip, activeMaintenance] = await Promise.all([
+    isObject ? Promise.resolve(vehicleOrId) : Vehicle.findById(vehicleId).lean(),
+    Trip.exists({ vehicle: vehicleId, status: 'Dispatched' }),
+    MaintenanceLog.exists({
+      vehicle: vehicleId,
+      status: { $in: ACTIVE_MAINTENANCE_STATUSES }
+    })
+  ]);
+
+  if (!vehicle) {
+    return {
+      eligible: false,
+      vehicle: null,
+      code: 'VEHICLE_NOT_FOUND',
+      reasons: ['Vehicle record does not exist.']
+    };
+  }
+
+  const reasons = [];
+
+  if (vehicle.status !== 'Available') {
+    reasons.push(`Vehicle status "${vehicle.status}" is not Available.`);
+  }
+
+  if (dispatchedTrip) {
+    reasons.push('Vehicle is assigned to a conflicting dispatched trip.');
+  }
+
+  if (activeMaintenance) {
+    reasons.push('Vehicle has active or scheduled maintenance.');
+  }
+
+  if (cargoWeight !== undefined && vehicle.maxLoadCapacity < cargoWeight) {
+    reasons.push(
+      `Vehicle capacity (${vehicle.maxLoadCapacity} kg) is below required cargo weight (${cargoWeight} kg).`
+    );
+  }
+
+  if (reasons.length > 0) {
+    return {
+      eligible: false,
+      vehicle,
+      code: 'VEHICLE_NOT_ELIGIBLE',
+      reasons
+    };
+  }
+
+  return {
+    eligible: true,
+    vehicle,
+    reasons: []
+  };
+};
+
+/**
+ * Reusable driver dispatch-eligibility evaluator reusing centralized compliance utilities.
+ * Lookup is not a reservation; future dispatch must revalidate atomically.
+ *
+ * @param {string | Object} driverOrId
+ * @param {{ referenceDate?: Date }} [options]
+ * @returns {Promise<{ eligible: boolean, driver: Object | null, reasons: string[], compliance: Object | null, code?: string }>}
+ */
+export const validateDriverEligibility = async (
+  driverOrId,
+  { referenceDate = new Date() } = {}
+) => {
+  const isObject = Boolean(driverOrId) && typeof driverOrId === 'object' && driverOrId._id;
+  const driverId = isObject ? String(driverOrId._id) : String(driverOrId);
+
+  const [driver, dispatchedTrip] = await Promise.all([
+    isObject ? Promise.resolve(driverOrId) : Driver.findById(driverId).lean(),
+    Trip.exists({ driver: driverId, status: 'Dispatched' })
+  ]);
+
+  const evaluation = evaluateDriverEligibility(driver, referenceDate, {
+    hasActiveTrip: Boolean(dispatchedTrip)
+  });
+
+  return {
+    driver: driver || null,
+    ...evaluation
+  };
+};
+
+/**
+ * Retrieve vehicles eligible for trip assignment using batched conflict queries.
+ * Does not reserve vehicles or modify vehicle status.
+ * @param {Object} queryOptions
+ */
+export const getEligibleVehicles = async (queryOptions = {}) => {
+  const {
+    cargoWeight,
+    type,
+    search,
+    page = 1,
+    limit = 10
+  } = queryOptions;
+
+  const [dispatchedVehicleIds, maintenanceVehicleIds] = await Promise.all([
+    Trip.distinct('vehicle', { status: 'Dispatched' }),
+    MaintenanceLog.distinct('vehicle', { status: { $in: ACTIVE_MAINTENANCE_STATUSES } })
+  ]);
+
+  const excludedIds = Array.from(
+    new Set([
+      ...dispatchedVehicleIds.map((id) => String(id)),
+      ...maintenanceVehicleIds.map((id) => String(id))
+    ])
+  );
+
+  const filter = {
+    status: 'Available'
+  };
+
+  if (excludedIds.length > 0) {
+    filter._id = { $nin: excludedIds };
+  }
+
+  if (type) {
+    filter.type = type;
+  }
+
+  if (cargoWeight !== undefined) {
+    filter.maxLoadCapacity = { $gte: cargoWeight };
+  }
+
+  if (search) {
+    const searchRegex = new RegExp(search, 'i');
+    filter.$or = [
+      { registrationNumber: searchRegex },
+      { model: searchRegex }
+    ];
+  }
+
+  const skip = (page - 1) * limit;
+
+  const [vehicles, totalRecords] = await Promise.all([
+    Vehicle.find(filter)
+      .select(ELIGIBLE_VEHICLE_SELECT)
+      .sort({ registrationNumber: 1, _id: 1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    Vehicle.countDocuments(filter)
+  ]);
+
+  const totalPages = totalRecords === 0 ? 0 : Math.ceil(totalRecords / limit);
+
+  return {
+    vehicles,
+    pagination: {
+      page,
+      limit,
+      totalRecords,
+      totalPages,
+      hasNextPage: page < totalPages,
+      hasPrevPage: page > 1 && totalPages > 0
+    }
+  };
+};
+
+/**
+ * Retrieve drivers eligible for trip assignment using batched conflict queries
+ * and centralized licence expiry rules.
+ * Does not reserve drivers or modify driver status.
+ * @param {Object} queryOptions
+ */
+export const getEligibleDrivers = async (queryOptions = {}) => {
+  const {
+    search,
+    licenseCategory,
+    page = 1,
+    limit = 10
+  } = queryOptions;
+
+  const referenceDate = new Date();
+  const dispatchedDriverIds = await Trip.distinct('driver', { status: 'Dispatched' });
+
+  const filter = {
+    status: 'Available',
+    ...buildNonExpiredLicenseFilter(referenceDate)
+  };
+
+  if (dispatchedDriverIds.length > 0) {
+    filter._id = { $nin: dispatchedDriverIds };
+  }
+
+  if (licenseCategory) {
+    filter.licenseCategory = licenseCategory;
+  }
+
+  if (search) {
+    const searchRegex = new RegExp(search, 'i');
+    filter.$or = [
+      { name: searchRegex },
+      { licenseNumber: searchRegex }
+    ];
+  }
+
+  const skip = (page - 1) * limit;
+
+  const [drivers, totalRecords] = await Promise.all([
+    Driver.find(filter)
+      .select(ELIGIBLE_DRIVER_SELECT)
+      .sort({ name: 1, _id: 1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    Driver.countDocuments(filter)
+  ]);
+
+  const totalPages = totalRecords === 0 ? 0 : Math.ceil(totalRecords / limit);
+
+  return {
+    drivers,
+    pagination: {
+      page,
+      limit,
+      totalRecords,
+      totalPages,
+      hasNextPage: page < totalPages,
+      hasPrevPage: page > 1 && totalPages > 0
+    }
+  };
 };
