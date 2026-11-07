@@ -8,6 +8,7 @@ import { MainLayout } from './layouts/MainLayout.jsx';
 import { HomePage } from './pages/HomePage.jsx';
 import { VehiclesPage } from './pages/VehiclesPage.jsx';
 import { DriversPage } from './pages/DriversPage.jsx';
+import { DispatchesPage } from './pages/DispatchesPage.jsx';
 import { LoginPage } from './pages/LoginPage.jsx';
 import { RegisterPage } from './pages/RegisterPage.jsx';
 import { AccessDeniedPage } from './pages/AccessDeniedPage.jsx';
@@ -60,6 +61,16 @@ function App() {
                   >
                     <MainLayout>
                       <DriversPage />
+                    </MainLayout>
+                  </PermissionRoute>
+                }
+              />
+              <Route
+                path="/dispatches"
+                element={
+                  <PermissionRoute anyPermissions={['trips:read', 'trips:manage']}>
+                    <MainLayout>
+                      <DispatchesPage />
                     </MainLayout>
                   </PermissionRoute>
                 }

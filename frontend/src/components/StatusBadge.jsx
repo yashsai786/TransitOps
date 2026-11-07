@@ -16,13 +16,13 @@ export const StatusBadge = ({ status, text, size = 'sm' }) => {
 
       case 'in shop':
       case 'scheduled':
-      case 'draft':
       case 'degraded':
       case 'pending':
         return 'bg-amber-500/10 text-amber-400 border-amber-500/25';
 
       case 'retired':
       case 'off duty':
+      case 'draft':
         return 'bg-slate-700/40 text-slate-300 border-slate-600/50';
 
       case 'cancelled':

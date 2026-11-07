@@ -51,11 +51,11 @@ export const NAV_ITEMS = [
   {
     id: 'dispatches',
     label: 'Dispatches',
-    path: '/trips',
+    path: '/dispatches',
     icon: Navigation,
-    requiredPermissions: ['trips:read'],
+    anyPermissions: ['trips:read', 'trips:manage'],
     exactMatch: false,
-    implemented: false
+    implemented: true
   },
   {
     id: 'maintenance',
