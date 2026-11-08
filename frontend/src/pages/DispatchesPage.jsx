@@ -10,11 +10,19 @@ import {
   ChevronRight,
   ArrowUpDown,
   X,
-  Eye
+  Eye,
+  Plus,
+  Pencil,
+  Trash2,
+  CheckCircle2
 } from 'lucide-react';
-import { getTrips } from '../services/tripService.js';
+import { getTrips, deleteTrip } from '../services/tripService.js';
 import { StatusBadge } from '../components/StatusBadge.jsx';
+import { PermissionGuard } from '../components/PermissionGuard.jsx';
+import { ConfirmDialog } from '../components/ConfirmDialog.jsx';
 import { TripDetailsModal } from '../components/trips/TripDetailsModal.jsx';
+import { TripForm } from '../components/trips/TripForm.jsx';
+import { useAuth } from '../hooks/useAuth.js';
 
 const TRIP_STATUSES = [
   'Draft',
@@ -72,6 +80,11 @@ const formatPlannedDistance = (distance) => {
 };
 
 export const DispatchesPage = () => {
+  const { hasPermission, hasAnyPermission } = useAuth();
+  const canCreateTrip = hasAnyPermission(['trips:create', 'trips:manage']);
+  const canUpdateTrip = hasAnyPermission(['trips:update', 'trips:manage']);
+  const canDeleteTrip = hasPermission('trips:manage');
+
   const [trips, setTrips] = useState([]);
   const [pagination, setPagination] = useState({
     page: 1,
@@ -91,7 +104,15 @@ export const DispatchesPage = () => {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [successMessage, setSuccessMessage] = useState(null);
   const [selectedTrip, setSelectedTrip] = useState(null);
+
+  const [isFormOpen, setIsFormOpen] = useState(false);
+  const [editingTrip, setEditingTrip] = useState(null);
+
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleteLoading, setDeleteLoading] = useState(false);
+  const [deleteError, setDeleteError] = useState(null);
 
   const requestSequenceRef = useRef(0);
   const abortControllerRef = useRef(null);
@@ -168,6 +189,77 @@ export const DispatchesPage = () => {
     };
   }, [fetchTrips]);
 
+  const handleOpenCreateForm = () => {
+    if (!canCreateTrip) {
+      return;
+    }
+    setEditingTrip(null);
+    setIsFormOpen(true);
+  };
+
+  const handleOpenEditForm = (trip) => {
+    if (!canUpdateTrip || trip?.status !== 'Draft') {
+      return;
+    }
+    setEditingTrip(trip);
+    setIsFormOpen(true);
+  };
+
+  const handleCloseForm = () => {
+    setIsFormOpen(false);
+    setEditingTrip(null);
+  };
+
+  const handleFormSuccess = (result) => {
+    const isCreating = !editingTrip;
+    setIsFormOpen(false);
+    setEditingTrip(null);
+    setSuccessMessage(
+      result?.message ||
+        (isCreating ? 'Draft trip created successfully.' : 'Trip updated successfully.')
+    );
+
+    if (isCreating && page !== 1) {
+      setPage(1);
+    } else {
+      fetchTrips();
+    }
+  };
+
+  const handleOpenDeleteDialog = (trip) => {
+    if (!canDeleteTrip || trip?.status !== 'Draft') {
+      return;
+    }
+    setDeleteError(null);
+    setDeleteTarget(trip);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || deleteLoading) {
+      return;
+    }
+
+    setDeleteLoading(true);
+    setDeleteError(null);
+
+    try {
+      const result = await deleteTrip(deleteTarget._id);
+      setDeleteTarget(null);
+      setSuccessMessage(result?.message || 'Draft trip deleted successfully.');
+      if (trips.length === 1 && page > 1) {
+        setPage((p) => Math.max(1, p - 1));
+      } else {
+        fetchTrips();
+      }
+    } catch (err) {
+      setDeleteError(
+        err?.message || 'Unable to delete draft trip. Dependent records may reference this trip.'
+      );
+    } finally {
+      setDeleteLoading(false);
+    }
+  };
+
   const handleStatusChange = (event) => {
     setStatusFilter(event.target.value);
     setPage(1);
@@ -211,6 +303,51 @@ export const DispatchesPage = () => {
 
   const isUnauthorizedError = error?.status === 403;
 
+  const renderTripActions = (trip, isMobile = false) => {
+    const isDraft = trip.status === 'Draft';
+    const buttonPad = isMobile ? 'px-3 py-1.5' : 'px-2.5 py-1.5';
+
+    return (
+      <div className="flex flex-wrap items-center justify-end gap-1.5">
+        <button
+          type="button"
+          onClick={() => setSelectedTrip(trip)}
+          aria-label={`View trip details from ${trip.source} to ${trip.destination}`}
+          className={`inline-flex items-center gap-1 ${buttonPad} rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors`}
+        >
+          <Eye className="w-3 h-3" />
+          <span>{isMobile ? 'View Details' : 'View'}</span>
+        </button>
+
+        {isDraft && canUpdateTrip && (
+          <button
+            type="button"
+            onClick={() => handleOpenEditForm(trip)}
+            title={`Edit draft trip (${trip.source} to ${trip.destination})`}
+            aria-label={`Edit draft trip from ${trip.source} to ${trip.destination}`}
+            className={`inline-flex items-center gap-1 ${buttonPad} rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors`}
+          >
+            <Pencil className="w-3 h-3" />
+            <span>Edit</span>
+          </button>
+        )}
+
+        {isDraft && canDeleteTrip && (
+          <button
+            type="button"
+            onClick={() => handleOpenDeleteDialog(trip)}
+            title={`Delete draft trip (${trip.source} to ${trip.destination})`}
+            aria-label={`Delete draft trip from ${trip.source} to ${trip.destination}`}
+            className={`inline-flex items-center gap-1 ${buttonPad} rounded-lg text-xs font-medium bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/25 transition-colors`}
+          >
+            <Trash2 className="w-3 h-3" />
+            <span>Delete</span>
+          </button>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-6">
       {/* Page Header */}
@@ -232,8 +369,40 @@ export const DispatchesPage = () => {
             <RefreshCw className={`w-3.5 h-3.5 text-slate-400 ${loading ? 'animate-spin text-sky-400' : ''}`} />
             <span>{loading ? 'Refreshing...' : 'Refresh'}</span>
           </button>
+
+          <PermissionGuard anyPermissions={['trips:create', 'trips:manage']}>
+            <button
+              type="button"
+              onClick={handleOpenCreateForm}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl bg-sky-600 hover:bg-sky-500 text-white shadow-sm shadow-sky-600/25 transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Create Trip</span>
+            </button>
+          </PermissionGuard>
         </div>
       </header>
+
+      {/* Success Feedback Banner */}
+      {successMessage && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-200 text-xs"
+        >
+          <div className="flex items-center gap-2.5">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>{successMessage}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSuccessMessage(null)}
+            aria-label="Dismiss notification"
+            className="p-1 rounded hover:bg-emerald-500/20 text-emerald-300 transition-colors"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Search, Filter & Sort Controls */}
       <section
@@ -406,7 +575,7 @@ export const DispatchesPage = () => {
                   : 'Trip dispatch records will appear here once planned in the system.'}
               </p>
             </div>
-            {hasActiveFilters && (
+            {hasActiveFilters ? (
               <button
                 type="button"
                 onClick={handleResetFilters}
@@ -415,6 +584,17 @@ export const DispatchesPage = () => {
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Reset Filters</span>
               </button>
+            ) : (
+              <PermissionGuard anyPermissions={['trips:create', 'trips:manage']}>
+                <button
+                  type="button"
+                  onClick={handleOpenCreateForm}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Create First Trip</span>
+                </button>
+              </PermissionGuard>
             )}
           </div>
         )}
@@ -435,7 +615,7 @@ export const DispatchesPage = () => {
                     <th scope="col" className="px-5 py-3.5 text-right">Planned Distance</th>
                     <th scope="col" className="px-5 py-3.5">Status</th>
                     <th scope="col" className="px-5 py-3.5">Created</th>
-                    <th scope="col" className="px-5 py-3.5 text-right">Details</th>
+                    <th scope="col" className="px-5 py-3.5 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/70 text-xs">
@@ -503,15 +683,7 @@ export const DispatchesPage = () => {
                           {formatDate(trip.createdAt)}
                         </td>
                         <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedTrip(trip)}
-                            aria-label={`View trip details from ${trip.source} to ${trip.destination}`}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors"
-                          >
-                            <Eye className="w-3 h-3" />
-                            <span>View</span>
-                          </button>
+                          {renderTripActions(trip, false)}
                         </td>
                       </tr>
                     );
@@ -569,15 +741,8 @@ export const DispatchesPage = () => {
                       </div>
                     </dl>
 
-                    <div className="pt-1 flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedTrip(trip)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors"
-                      >
-                        <Eye className="w-3 h-3" />
-                        <span>View Details</span>
-                      </button>
+                    <div className="pt-1">
+                      {renderTripActions(trip, true)}
                     </div>
                   </article>
                 );
@@ -628,6 +793,41 @@ export const DispatchesPage = () => {
         initialTrip={selectedTrip}
         onClose={() => setSelectedTrip(null)}
       />
+
+      {/* Reusable Trip Create / Draft Edit Modal */}
+      <PermissionGuard anyPermissions={['trips:create', 'trips:update', 'trips:manage']}>
+        <TripForm
+          isOpen={isFormOpen}
+          initialTrip={editingTrip}
+          onClose={handleCloseForm}
+          onSuccess={handleFormSuccess}
+        />
+      </PermissionGuard>
+
+      {/* Draft Trip Permanent Deletion Confirmation */}
+      <PermissionGuard permission="trips:manage">
+        <ConfirmDialog
+          isOpen={Boolean(deleteTarget)}
+          title="Delete Draft Trip"
+          description={
+            deleteTarget
+              ? `Are you sure you want to permanently delete the Draft trip from ${deleteTarget.source} to ${deleteTarget.destination}?`
+              : ''
+          }
+          warningNote="This permanently removes the Draft trip record and cannot be undone. Deletion is blocked automatically if fuel logs or expenses reference this trip."
+          confirmLabel={deleteLoading ? 'Deleting...' : 'Delete Draft'}
+          confirmVariant="danger"
+          isLoading={deleteLoading}
+          error={deleteError}
+          onConfirm={handleConfirmDelete}
+          onClose={() => {
+            if (!deleteLoading) {
+              setDeleteTarget(null);
+              setDeleteError(null);
+            }
+          }}
+        />
+      </PermissionGuard>
     </div>
   );
 };
