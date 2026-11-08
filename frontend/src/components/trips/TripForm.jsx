@@ -117,6 +117,7 @@ export const TripForm = ({
   const [driversLoading, setDriversLoading] = useState(false);
   const [driversError, setDriversError] = useState(null);
   const [driverConflictNote, setDriverConflictNote] = useState(null);
+  const [lookupRefreshNonce, setLookupRefreshNonce] = useState(0);
 
   const isSubmittingRef = useRef(false);
   const firstInputRef = useRef(null);
@@ -227,7 +228,7 @@ export const TripForm = ({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [isOpen, formData.cargoWeight, vehicleSearch, isEditMode, initialTrip]);
+  }, [isOpen, formData.cargoWeight, vehicleSearch, isEditMode, initialTrip, lookupRefreshNonce]);
 
   // Fetch eligible drivers whenever modal opens or driverSearch changes
   useEffect(() => {
@@ -305,7 +306,7 @@ export const TripForm = ({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [isOpen, driverSearch, isEditMode, initialTrip]);
+  }, [isOpen, driverSearch, isEditMode, initialTrip, lookupRefreshNonce]);
 
   const isDirty = useMemo(() => {
     return (
@@ -326,6 +327,59 @@ export const TripForm = ({
   const selectedDriver = useMemo(
     () => eligibleDrivers.find((d) => d._id === formData.driver) || null,
     [eligibleDrivers, formData.driver]
+  );
+
+  const capacityMetrics = useMemo(() => {
+    if (!selectedVehicle) {
+      return null;
+    }
+
+    const maxCapacity = selectedVehicle.maxLoadCapacity;
+    const hasValidMaxCapacity =
+      typeof maxCapacity === 'number' && Number.isFinite(maxCapacity) && maxCapacity > 0;
+
+    const rawWeight = formData.cargoWeight.trim();
+    const parsedWeight = rawWeight !== '' ? Number(rawWeight) : NaN;
+    const hasValidWeight = Number.isFinite(parsedWeight) && parsedWeight > 0;
+
+    if (!hasValidMaxCapacity) {
+      return {
+        hasValidMaxCapacity: false,
+        maxCapacity: 0,
+        enteredWeight: hasValidWeight ? parsedWeight : null,
+        remainingCapacity: null,
+        utilizationPercent: null,
+        isExceeded: false
+      };
+    }
+
+    if (!hasValidWeight) {
+      return {
+        hasValidMaxCapacity: true,
+        maxCapacity,
+        enteredWeight: null,
+        remainingCapacity: maxCapacity,
+        utilizationPercent: 0,
+        isExceeded: false
+      };
+    }
+
+    const remainingCapacity = maxCapacity - parsedWeight;
+    const utilizationPercent = Number(((parsedWeight / maxCapacity) * 100).toFixed(1));
+    const isExceeded = parsedWeight > maxCapacity;
+
+    return {
+      hasValidMaxCapacity: true,
+      maxCapacity,
+      enteredWeight: parsedWeight,
+      remainingCapacity,
+      utilizationPercent,
+      isExceeded
+    };
+  }, [selectedVehicle, formData.cargoWeight]);
+
+  const isCapacityInvalid = Boolean(
+    capacityMetrics && (!capacityMetrics.hasValidMaxCapacity || capacityMetrics.isExceeded)
   );
 
   useEffect(() => {
@@ -464,6 +518,9 @@ export const TripForm = ({
       onSuccess(result);
     } catch (err) {
       setApiError(mapTripApiError(err));
+      if (err?.status === 409 || err?.status === 404) {
+        setLookupRefreshNonce((prev) => prev + 1);
+      }
     } finally {
       isSubmittingRef.current = false;
       setIsSubmitting(false);
@@ -700,10 +757,94 @@ export const TripForm = ({
               ))}
             </select>
 
-            {selectedVehicle && (
-              <p className="text-[11px] text-emerald-300/90">
-                Selected Capacity: <span className="font-mono font-semibold">{selectedVehicle.maxLoadCapacity.toLocaleString()} kg</span> ({selectedVehicle.type})
-              </p>
+            {selectedVehicle && capacityMetrics && (
+              <div
+                className={`rounded-xl border p-3 space-y-2.5 text-[11px] ${
+                  !capacityMetrics.hasValidMaxCapacity || capacityMetrics.isExceeded
+                    ? 'bg-rose-500/10 border-rose-500/30 text-rose-200'
+                    : 'bg-slate-900/90 border-slate-800 text-slate-300'
+                }`}
+              >
+                {!capacityMetrics.hasValidMaxCapacity ? (
+                  <p className="text-rose-300 font-medium">
+                    Selected vehicle does not have a valid positive maximum load capacity configured.
+                  </p>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <div>
+                        <span className="text-slate-400 block">Max Capacity</span>
+                        <span className="font-mono font-semibold text-white">
+                          {capacityMetrics.maxCapacity.toLocaleString()} kg
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block">Cargo Weight</span>
+                        <span className="font-mono font-semibold text-white">
+                          {capacityMetrics.enteredWeight !== null
+                            ? `${capacityMetrics.enteredWeight.toLocaleString()} kg`
+                            : '—'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block">Remaining</span>
+                        <span
+                          className={`font-mono font-semibold ${
+                            capacityMetrics.isExceeded
+                              ? 'text-rose-300'
+                              : 'text-emerald-300'
+                          }`}
+                        >
+                          {capacityMetrics.remainingCapacity.toLocaleString()} kg
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block">Utilization</span>
+                        <span
+                          className={`font-mono font-semibold ${
+                            capacityMetrics.isExceeded
+                              ? 'text-rose-300'
+                              : capacityMetrics.utilizationPercent > 85
+                                ? 'text-amber-300'
+                                : 'text-emerald-300'
+                          }`}
+                        >
+                          {capacityMetrics.utilizationPercent}%
+                        </span>
+                      </div>
+                    </div>
+
+                    <div
+                      role="progressbar"
+                      aria-label="Vehicle cargo capacity utilization"
+                      aria-valuenow={Math.min(100, Math.round(capacityMetrics.utilizationPercent))}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden"
+                    >
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          capacityMetrics.isExceeded
+                            ? 'bg-rose-500'
+                            : capacityMetrics.utilizationPercent > 85
+                              ? 'bg-amber-500'
+                              : 'bg-emerald-500'
+                        }`}
+                        style={{
+                          width: `${Math.min(100, Math.max(0, capacityMetrics.utilizationPercent))}%`
+                        }}
+                      />
+                    </div>
+
+                    {capacityMetrics.isExceeded && (
+                      <p className="text-rose-300 font-medium">
+                        Cargo weight exceeds selected vehicle capacity by{' '}
+                        {Math.abs(capacityMetrics.remainingCapacity).toLocaleString()} kg. Choose a larger vehicle or adjust cargo weight.
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
             )}
 
             {fieldErrors.vehicle && (
@@ -823,7 +964,7 @@ export const TripForm = ({
 
             <button
               type="submit"
-              disabled={isSubmitting || isNonDraftLocked}
+              disabled={isSubmitting || isNonDraftLocked || isCapacityInvalid}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white shadow-md shadow-sky-600/20 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isSubmitting ? (

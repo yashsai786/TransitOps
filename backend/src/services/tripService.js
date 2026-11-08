@@ -6,16 +6,18 @@ import FuelLog from '../models/FuelLog.js';
 import Expense from '../models/Expense.js';
 import { AppError } from '../utils/AppError.js';
 import {
-  evaluateLicenseCompliance,
   evaluateDriverEligibility,
   buildNonExpiredLicenseFilter
 } from '../utils/driverCompliance.js';
+import {
+  ACTIVE_MAINTENANCE_STATUSES,
+  validateTripResources
+} from './tripValidationService.js';
 
 const VEHICLE_POPULATE_SELECT = 'registrationNumber model type maxLoadCapacity status';
 const DRIVER_POPULATE_SELECT = 'name licenseCategory licenseExpiryDate status';
 const ELIGIBLE_VEHICLE_SELECT = 'registrationNumber model type maxLoadCapacity odometer status';
 const ELIGIBLE_DRIVER_SELECT = 'name licenseCategory licenseExpiryDate safetyScore status';
-const ACTIVE_MAINTENANCE_STATUSES = ['Scheduled', 'In Progress'];
 
 /**
  * Translate Mongoose persistence errors into safe client-friendly AppErrors.
@@ -31,53 +33,6 @@ const handlePersistenceError = (error) => {
   }
 
   throw error;
-};
-
-/**
- * Verify referenced Vehicle and Driver records exist and are not clearly ineligible
- * (Retired vehicle, Suspended driver, or expired-licence driver).
- * Does not modify vehicle or driver status.
- */
-const validateTripResources = async (vehicleId, driverId) => {
-  const [vehicle, driver] = await Promise.all([
-    Vehicle.findById(vehicleId).lean(),
-    Driver.findById(driverId).lean()
-  ]);
-
-  if (!vehicle) {
-    throw new AppError('Referenced vehicle not found.', 404, 'VEHICLE_NOT_FOUND');
-  }
-
-  if (!driver) {
-    throw new AppError('Referenced driver not found.', 404, 'DRIVER_NOT_FOUND');
-  }
-
-  if (vehicle.status === 'Retired') {
-    throw new AppError(
-      'Cannot assign a Retired vehicle to a trip.',
-      409,
-      'VEHICLE_RETIRED'
-    );
-  }
-
-  if (driver.status === 'Suspended') {
-    throw new AppError(
-      'Cannot assign a Suspended driver to a trip.',
-      409,
-      'DRIVER_SUSPENDED'
-    );
-  }
-
-  const compliance = evaluateLicenseCompliance(driver.licenseExpiryDate);
-  if (compliance.isLicenseExpired) {
-    throw new AppError(
-      'Cannot assign a driver with an expired licence to a trip.',
-      409,
-      'EXPIRED_LICENSE'
-    );
-  }
-
-  return { vehicle, driver };
 };
 
 /**
@@ -171,7 +126,11 @@ export const getTripById = async (id) => {
  * @param {Object} tripData
  */
 export const createTrip = async (tripData) => {
-  await validateTripResources(tripData.vehicle, tripData.driver);
+  await validateTripResources({
+    vehicleId: tripData.vehicle,
+    driverId: tripData.driver,
+    cargoWeight: tripData.cargoWeight
+  });
 
   try {
     const created = await Trip.create({
@@ -187,6 +146,7 @@ export const createTrip = async (tripData) => {
 
 /**
  * Update editable fields on a Draft trip.
+ * Revalidates cargo capacity and vehicle/driver eligibility against persisted MongoDB state.
  * Prohibits edits on Dispatched, Completed, or Cancelled trips with 409 Conflict.
  * @param {string} id
  * @param {Object} updates
@@ -205,11 +165,16 @@ export const updateTrip = async (id, updates) => {
     );
   }
 
-  if (updates.vehicle || updates.driver) {
-    const targetVehicleId = updates.vehicle || String(existingTrip.vehicle);
-    const targetDriverId = updates.driver || String(existingTrip.driver);
-    await validateTripResources(targetVehicleId, targetDriverId);
-  }
+  const targetVehicleId = updates.vehicle || String(existingTrip.vehicle);
+  const targetDriverId = updates.driver || String(existingTrip.driver);
+  const targetCargoWeight =
+    updates.cargoWeight !== undefined ? updates.cargoWeight : existingTrip.cargoWeight;
+
+  await validateTripResources({
+    vehicleId: targetVehicleId,
+    driverId: targetDriverId,
+    cargoWeight: targetCargoWeight
+  });
 
   try {
     const updatedTrip = await Trip.findOneAndUpdate(
