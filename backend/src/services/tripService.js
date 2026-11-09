@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import Trip from '../models/Trip.js';
 import Vehicle from '../models/Vehicle.js';
 import Driver from '../models/Driver.js';
@@ -197,6 +198,145 @@ export const updateTrip = async (id, updates) => {
     return updatedTrip;
   } catch (error) {
     handlePersistenceError(error);
+  }
+};
+
+const isTransactionUnsupportedError = (error) => {
+  const message = String(error?.message || '');
+  return (
+    error?.code === 20 ||
+    error?.codeName === 'IllegalOperation' ||
+    message.includes('Transaction numbers are only allowed on a replica set')
+  );
+};
+
+const isTransactionConflictError = (error) => {
+  return (
+    error?.code === 112 ||
+    error?.code === 11000 ||
+    error?.codeName === 'WriteConflict' ||
+    Boolean(error?.hasErrorLabel?.('TransientTransactionError'))
+  );
+};
+
+/**
+ * Atomically dispatch a Draft trip inside a MongoDB transaction session.
+ * Revalidates vehicle, driver, and cargo capacity, acquires vehicle and driver
+ * conditionally (Available -> On Trip), captures vehicle.odometer as initialOdometer,
+ * and transitions the trip (Draft -> Dispatched) with dispatchedAt timestamp.
+ *
+ * Future maintenance activation must also use compatible conditional resource acquisition
+ * (status: 'Available') to prevent concurrent dispatch/maintenance conflicts.
+ *
+ * @param {string} id
+ */
+export const dispatchTrip = async (id) => {
+  const session = await mongoose.startSession();
+
+  try {
+    session.startTransaction();
+
+    const trip = await Trip.findById(id).session(session).lean();
+    if (!trip) {
+      throw new AppError('Trip not found.', 404, 'TRIP_NOT_FOUND');
+    }
+
+    if (trip.status !== 'Draft') {
+      throw new AppError(
+        `Cannot dispatch trip while status is "${trip.status}". Only Draft trips can be dispatched.`,
+        409,
+        'TRIP_NOT_DISPATCHABLE'
+      );
+    }
+
+    const { vehicle } = await validateTripResources({
+      vehicleId: String(trip.vehicle),
+      driverId: String(trip.driver),
+      cargoWeight: trip.cargoWeight,
+      session
+    });
+
+    const acquiredVehicle = await Vehicle.findOneAndUpdate(
+      { _id: trip.vehicle, status: 'Available' },
+      { $set: { status: 'On Trip' } },
+      { new: true, runValidators: true, session }
+    ).lean();
+
+    if (!acquiredVehicle) {
+      throw new AppError(
+        'Assigned vehicle is no longer Available for dispatch.',
+        409,
+        'VEHICLE_CONFLICT'
+      );
+    }
+
+    const acquiredDriver = await Driver.findOneAndUpdate(
+      { _id: trip.driver, status: 'Available' },
+      { $set: { status: 'On Trip' } },
+      { new: true, runValidators: true, session }
+    ).lean();
+
+    if (!acquiredDriver) {
+      throw new AppError(
+        'Assigned driver is no longer Available for dispatch.',
+        409,
+        'DRIVER_CONFLICT'
+      );
+    }
+
+    const dispatchedTrip = await Trip.findOneAndUpdate(
+      { _id: id, status: 'Draft' },
+      {
+        $set: {
+          status: 'Dispatched',
+          initialOdometer: vehicle.odometer,
+          dispatchedAt: new Date()
+        }
+      },
+      { new: true, runValidators: true, session }
+    )
+      .populate('vehicle', VEHICLE_POPULATE_SELECT)
+      .populate('driver', DRIVER_POPULATE_SELECT)
+      .lean();
+
+    if (!dispatchedTrip) {
+      throw new AppError(
+        'Trip could not be dispatched because its status changed concurrently.',
+        409,
+        'TRIP_NOT_DISPATCHABLE'
+      );
+    }
+
+    await session.commitTransaction();
+    return dispatchedTrip;
+  } catch (error) {
+    if (session.inTransaction()) {
+      await session.abortTransaction();
+    }
+
+    if (error instanceof AppError) {
+      throw error;
+    }
+
+    if (isTransactionUnsupportedError(error)) {
+      throw new AppError(
+        'Atomic trip dispatch requires a MongoDB deployment with transaction support (replica set or Atlas cluster).',
+        500,
+        'TRANSACTION_NOT_SUPPORTED'
+      );
+    }
+
+    if (isTransactionConflictError(error)) {
+      throw new AppError(
+        'Dispatch conflicted with a concurrent update on the trip, vehicle, or driver. Please retry.',
+        409,
+        'DISPATCH_CONFLICT'
+      );
+    }
+
+    handlePersistenceError(error);
+  } finally {
+    await session.endSession();
   }
 };
 

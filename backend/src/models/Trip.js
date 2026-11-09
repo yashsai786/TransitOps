@@ -32,6 +32,11 @@ const tripSchema = new mongoose.Schema(
       default: 0,
       min: [0, 'Planned distance cannot be negative']
     },
+    initialOdometer: {
+      type: Number,
+      min: [0, 'Initial odometer reading cannot be negative'],
+      default: null
+    },
     finalOdometer: {
       type: Number,
       min: [0, 'Final odometer reading cannot be negative'],
@@ -41,6 +46,10 @@ const tripSchema = new mongoose.Schema(
       type: Number,
       default: 0,
       min: [0, 'Fuel consumed cannot be negative']
+    },
+    dispatchedAt: {
+      type: Date,
+      default: null
     },
     status: {
       type: String,

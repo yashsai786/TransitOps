@@ -138,6 +138,27 @@ export const updateTrip = async (req, res, next) => {
 };
 
 /**
+ * PATCH /api/trips/:id/dispatch
+ * Atomically validate and dispatch a Draft trip, acquiring the vehicle and driver.
+ */
+export const dispatchTrip = async (req, res, next) => {
+  try {
+    const tripId = validateTripId(req.params.id);
+    const trip = await tripService.dispatchTrip(tripId);
+
+    res.status(200).json({
+      success: true,
+      message: 'Trip dispatched successfully.',
+      data: {
+        trip
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
  * DELETE /api/trips/:id
  * Permanently delete an unused Draft trip.
  */

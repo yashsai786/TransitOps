@@ -6,6 +6,7 @@ import {
   getTripById,
   createTrip,
   updateTrip,
+  dispatchTrip,
   deleteTrip
 } from '../controllers/tripController.js';
 import { authenticateToken } from '../middleware/authMiddleware.js';
@@ -60,6 +61,12 @@ router.put(
   '/:id',
   requireAnyPermission(PERMISSIONS.TRIPS_UPDATE, PERMISSIONS.TRIPS_MANAGE),
   updateTrip
+);
+
+router.patch(
+  '/:id/dispatch',
+  requireAnyPermission(PERMISSIONS.TRIPS_DISPATCH, PERMISSIONS.TRIPS_MANAGE),
+  dispatchTrip
 );
 
 router.delete(
