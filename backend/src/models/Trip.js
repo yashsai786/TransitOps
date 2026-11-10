@@ -42,6 +42,11 @@ const tripSchema = new mongoose.Schema(
       min: [0, 'Final odometer reading cannot be negative'],
       default: null
     },
+    actualDistance: {
+      type: Number,
+      min: [0, 'Actual travelled distance cannot be negative'],
+      default: null
+    },
     fuelConsumed: {
       type: Number,
       default: 0,

@@ -116,17 +116,23 @@ export const createVehicle = async (vehicleData) => {
 };
 
 /**
- * Update editable vehicle fields while enforcing non-decreasing odometer.
+ * Update editable vehicle fields while enforcing non-decreasing odometer
+ * and preventing edits while On Trip or assigned to a dispatched trip.
+ * Uses a conditional update to prevent concurrent dispatch/odometer conflicts.
  * @param {string} id
  * @param {Object} updates
  */
 export const updateVehicle = async (id, updates) => {
-  const vehicle = await Vehicle.findById(id);
+  const [vehicle, hasDispatchedTrip] = await Promise.all([
+    Vehicle.findById(id).lean(),
+    Trip.exists({ vehicle: id, status: 'Dispatched' })
+  ]);
+
   if (!vehicle) {
     throw new AppError('Vehicle not found.', 404, 'VEHICLE_NOT_FOUND');
   }
 
-  if (vehicle.status === 'On Trip') {
+  if (vehicle.status === 'On Trip' || hasDispatchedTrip) {
     throw new AppError(
       'Cannot update vehicle details while it is currently On Trip.',
       409,
@@ -134,10 +140,8 @@ export const updateVehicle = async (id, updates) => {
     );
   }
 
-  if (
-    Object.prototype.hasOwnProperty.call(updates, 'odometer') &&
-    updates.odometer < vehicle.odometer
-  ) {
+  const hasOdometerUpdate = Object.prototype.hasOwnProperty.call(updates, 'odometer');
+  if (hasOdometerUpdate && updates.odometer < vehicle.odometer) {
     throw new AppError(
       `Odometer reading cannot decrease below current recorded value (${vehicle.odometer}).`,
       400,
@@ -145,12 +149,34 @@ export const updateVehicle = async (id, updates) => {
     );
   }
 
-  Object.assign(vehicle, updates);
+  const filter = {
+    _id: id,
+    status: { $ne: 'On Trip' }
+  };
+  if (hasOdometerUpdate) {
+    filter.odometer = { $lte: updates.odometer };
+  }
 
   try {
-    const updatedVehicle = await vehicle.save();
-    return updatedVehicle.toObject();
+    const updatedVehicle = await Vehicle.findOneAndUpdate(
+      filter,
+      { $set: updates },
+      { new: true, runValidators: true }
+    ).lean();
+
+    if (!updatedVehicle) {
+      throw new AppError(
+        'Vehicle could not be updated because its status or odometer changed concurrently.',
+        409,
+        'VEHICLE_CONFLICT'
+      );
+    }
+
+    return updatedVehicle;
   } catch (error) {
+    if (error instanceof AppError) {
+      throw error;
+    }
     handlePersistenceError(error);
   }
 };

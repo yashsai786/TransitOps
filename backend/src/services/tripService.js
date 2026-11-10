@@ -38,6 +38,53 @@ const handlePersistenceError = (error) => {
 };
 
 /**
+ * Derive fuel efficiency (km/L) when actualDistance is recorded and fuelConsumed > 0.
+ * Returns null when fuelConsumed is 0 or historical odometer/distance data is unavailable.
+ */
+const calculateFuelEfficiency = (trip) => {
+  if (
+    !trip ||
+    trip.status !== 'Completed' ||
+    typeof trip.actualDistance !== 'number' ||
+    !Number.isFinite(trip.actualDistance) ||
+    typeof trip.fuelConsumed !== 'number' ||
+    !Number.isFinite(trip.fuelConsumed) ||
+    trip.fuelConsumed <= 0
+  ) {
+    return null;
+  }
+
+  return Number((trip.actualDistance / trip.fuelConsumed).toFixed(2));
+};
+
+/**
+ * Normalize optional historical fields and attach derived fuelEfficiency without
+ * fabricating missing odometer/distance values on legacy records.
+ */
+const attachDerivedTripTelemetry = (trip) => {
+  if (!trip) {
+    return trip;
+  }
+
+  const initialOdometer =
+    typeof trip.initialOdometer === 'number' && Number.isFinite(trip.initialOdometer)
+      ? trip.initialOdometer
+      : null;
+
+  const actualDistance =
+    typeof trip.actualDistance === 'number' && Number.isFinite(trip.actualDistance)
+      ? trip.actualDistance
+      : null;
+
+  return {
+    ...trip,
+    initialOdometer,
+    actualDistance,
+    fuelEfficiency: calculateFuelEfficiency({ ...trip, actualDistance })
+  };
+};
+
+/**
  * Retrieve trips with server-side search, filtering, sorting, pagination,
  * and populated Vehicle/Driver references.
  * @param {Object} queryOptions
@@ -94,7 +141,7 @@ export const getAllTrips = async (queryOptions = {}) => {
   const totalPages = totalRecords === 0 ? 0 : Math.ceil(totalRecords / limit);
 
   return {
-    trips,
+    trips: trips.map(attachDerivedTripTelemetry),
     pagination: {
       page,
       limit,
@@ -120,7 +167,7 @@ export const getTripById = async (id) => {
     throw new AppError('Trip not found.', 404, 'TRIP_NOT_FOUND');
   }
 
-  return trip;
+  return attachDerivedTripTelemetry(trip);
 };
 
 /**
@@ -196,7 +243,7 @@ export const updateTrip = async (id, updates) => {
       );
     }
 
-    return updatedTrip;
+    return attachDerivedTripTelemetry(updatedTrip);
   } catch (error) {
     handlePersistenceError(error);
   }
@@ -309,7 +356,7 @@ export const dispatchTrip = async (id) => {
     }
 
     await session.commitTransaction();
-    return dispatchedTrip;
+    return attachDerivedTripTelemetry(dispatchedTrip);
   } catch (error) {
     if (session.inTransaction()) {
       await session.abortTransaction();
@@ -496,12 +543,18 @@ export const completeTrip = async (id, { finalOdometer, fuelConsumed }) => {
       );
     }
 
+    const actualDistance =
+      typeof trip.initialOdometer === 'number' && Number.isFinite(trip.initialOdometer)
+        ? finalOdometer - trip.initialOdometer
+        : null;
+
     const completedTrip = await Trip.findOneAndUpdate(
       { _id: id, status: 'Dispatched' },
       {
         $set: {
           status: 'Completed',
           finalOdometer,
+          actualDistance,
           fuelConsumed,
           completedAt: new Date()
         }
@@ -521,7 +574,7 @@ export const completeTrip = async (id, { finalOdometer, fuelConsumed }) => {
     }
 
     await session.commitTransaction();
-    return completedTrip;
+    return attachDerivedTripTelemetry(completedTrip);
   } catch (error) {
     if (session.inTransaction()) {
       await session.abortTransaction();
