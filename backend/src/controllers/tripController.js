@@ -3,6 +3,7 @@ import {
   validateTripId,
   validateCreateTripPayload,
   validateUpdateTripPayload,
+  validateCompleteTripPayload,
   validateTripQueryParams,
   validateEligibleVehiclesQueryParams,
   validateEligibleDriversQueryParams
@@ -149,6 +150,28 @@ export const dispatchTrip = async (req, res, next) => {
     res.status(200).json({
       success: true,
       message: 'Trip dispatched successfully.',
+      data: {
+        trip
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * PATCH /api/trips/:id/complete
+ * Atomically complete a Dispatched trip, update vehicle odometer, and release resources.
+ */
+export const completeTrip = async (req, res, next) => {
+  try {
+    const tripId = validateTripId(req.params.id);
+    const completionData = validateCompleteTripPayload(req.body);
+    const trip = await tripService.completeTrip(tripId, completionData);
+
+    res.status(200).json({
+      success: true,
+      message: 'Trip completed successfully.',
       data: {
         trip
       }

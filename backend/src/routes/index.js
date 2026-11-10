@@ -64,6 +64,7 @@ apiRouter.get('/', (req, res) => {
         create: 'POST /api/trips',
         update: 'PUT /api/trips/:id',
         dispatch: 'PATCH /api/trips/:id/dispatch',
+        complete: 'PATCH /api/trips/:id/complete',
         delete: 'DELETE /api/trips/:id'
       }
     }

@@ -51,6 +51,10 @@ const tripSchema = new mongoose.Schema(
       type: Date,
       default: null
     },
+    completedAt: {
+      type: Date,
+      default: null
+    },
     status: {
       type: String,
       enum: {

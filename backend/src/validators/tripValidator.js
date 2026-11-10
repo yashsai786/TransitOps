@@ -478,3 +478,56 @@ export const validateEligibleDriversQueryParams = (query = {}) => {
 
   return options;
 };
+
+const COMPLETE_ALLOWED_FIELDS = ['finalOdometer', 'fuelConsumed'];
+
+/**
+ * Validate payload for PATCH /api/trips/:id/complete.
+ * Requires explicit finite non-negative finalOdometer and fuelConsumed values.
+ * @param {Object} body
+ * @returns {{ finalOdometer: number, fuelConsumed: number }}
+ */
+export const validateCompleteTripPayload = (body) => {
+  if (!isPlainObject(body)) {
+    throw new AppError('Request body must be a valid JSON object.', 400, 'VALIDATION_ERROR');
+  }
+
+  const keys = Object.keys(body);
+  const unexpectedFields = keys.filter((field) => !COMPLETE_ALLOWED_FIELDS.includes(field));
+  if (unexpectedFields.length > 0) {
+    throw new AppError(
+      `Unexpected or disallowed field(s) provided: ${unexpectedFields.join(', ')}.`,
+      400,
+      'INVALID_FIELDS'
+    );
+  }
+
+  if (!Object.prototype.hasOwnProperty.call(body, 'finalOdometer') || body.finalOdometer === undefined) {
+    throw new AppError('Final odometer reading is required.', 400, 'VALIDATION_ERROR');
+  }
+
+  if (!Object.prototype.hasOwnProperty.call(body, 'fuelConsumed') || body.fuelConsumed === undefined) {
+    throw new AppError('Fuel consumed is required.', 400, 'VALIDATION_ERROR');
+  }
+
+  if (!isFiniteNumber(body.finalOdometer) || body.finalOdometer < 0) {
+    throw new AppError(
+      'Final odometer must be a finite non-negative number.',
+      400,
+      'VALIDATION_ERROR'
+    );
+  }
+
+  if (!isFiniteNumber(body.fuelConsumed) || body.fuelConsumed < 0) {
+    throw new AppError(
+      'Fuel consumed must be a finite non-negative number.',
+      400,
+      'VALIDATION_ERROR'
+    );
+  }
+
+  return {
+    finalOdometer: body.finalOdometer,
+    fuelConsumed: body.fuelConsumed
+  };
+};
