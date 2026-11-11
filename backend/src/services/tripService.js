@@ -418,6 +418,124 @@ const resolveDriverReleaseStatus = (currentStatus, licenseExpiryDate) => {
 };
 
 /**
+ * Shared transactional helper to validate odometer progression, check conflicting active
+ * assignments, update vehicle odometer, and safely release vehicle & driver.
+ */
+const validateAndReleaseTripResourcesInSession = async ({
+  tripId,
+  trip,
+  resolveOdometer,
+  session
+}) => {
+  const [
+    vehicle,
+    driver,
+    otherDispatchedVehicleTrip,
+    otherDispatchedDriverTrip,
+    activeMaintenance
+  ] = await Promise.all([
+    Vehicle.findById(trip.vehicle).session(session).lean(),
+    Driver.findById(trip.driver).session(session).lean(),
+    Trip.exists({ _id: { $ne: tripId }, vehicle: trip.vehicle, status: 'Dispatched' }).session(session),
+    Trip.exists({ _id: { $ne: tripId }, driver: trip.driver, status: 'Dispatched' }).session(session),
+    MaintenanceLog.exists({
+      vehicle: trip.vehicle,
+      status: { $in: ACTIVE_MAINTENANCE_STATUSES }
+    }).session(session)
+  ]);
+
+  if (!vehicle) {
+    throw new AppError('Assigned vehicle not found.', 404, 'VEHICLE_NOT_FOUND');
+  }
+
+  if (!driver) {
+    throw new AppError('Assigned driver not found.', 404, 'DRIVER_NOT_FOUND');
+  }
+
+  const finalOdometer = resolveOdometer(trip, vehicle);
+
+  if (
+    typeof trip.initialOdometer === 'number' &&
+    Number.isFinite(trip.initialOdometer) &&
+    finalOdometer < trip.initialOdometer
+  ) {
+    throw new AppError(
+      `Final odometer (${finalOdometer} km) cannot be below trip initial odometer (${trip.initialOdometer} km).`,
+      400,
+      'INVALID_ODOMETER'
+    );
+  }
+
+  if (finalOdometer < vehicle.odometer) {
+    throw new AppError(
+      `Final odometer (${finalOdometer} km) cannot decrease current vehicle odometer (${vehicle.odometer} km).`,
+      400,
+      'INVALID_ODOMETER'
+    );
+  }
+
+  if (otherDispatchedVehicleTrip) {
+    throw new AppError(
+      'Cannot release vehicle because it is assigned to another active dispatched trip.',
+      409,
+      'VEHICLE_CONFLICT'
+    );
+  }
+
+  if (otherDispatchedDriverTrip) {
+    throw new AppError(
+      'Cannot release driver because they are assigned to another active dispatched trip.',
+      409,
+      'DRIVER_CONFLICT'
+    );
+  }
+
+  const nextVehicleStatus = resolveVehicleReleaseStatus(
+    vehicle.status,
+    Boolean(activeMaintenance)
+  );
+  const nextDriverStatus = resolveDriverReleaseStatus(
+    driver.status,
+    driver.licenseExpiryDate
+  );
+
+  const updatedVehicle = await Vehicle.findOneAndUpdate(
+    { _id: trip.vehicle, status: vehicle.status, odometer: { $lte: finalOdometer } },
+    { $set: { status: nextVehicleStatus, odometer: finalOdometer } },
+    { new: true, runValidators: true, session }
+  ).lean();
+
+  if (!updatedVehicle) {
+    throw new AppError(
+      'Assigned vehicle odometer or status changed concurrently. Please retry.',
+      409,
+      'VEHICLE_CONFLICT'
+    );
+  }
+
+  const updatedDriver = await Driver.findOneAndUpdate(
+    { _id: trip.driver, status: driver.status },
+    { $set: { status: nextDriverStatus } },
+    { new: true, runValidators: true, session }
+  ).lean();
+
+  if (!updatedDriver) {
+    throw new AppError(
+      'Assigned driver status changed concurrently. Please retry.',
+      409,
+      'DRIVER_CONFLICT'
+    );
+  }
+
+  const actualDistance =
+    typeof trip.initialOdometer === 'number' && Number.isFinite(trip.initialOdometer)
+      ? finalOdometer - trip.initialOdometer
+      : null;
+
+  return { finalOdometer, actualDistance };
+};
+
+/**
  * Atomically complete a Dispatched trip inside a MongoDB transaction session.
  * Validates finalOdometer against initialOdometer and current vehicle odometer,
  * updates vehicle odometer, safely releases vehicle and driver according to
@@ -445,108 +563,12 @@ export const completeTrip = async (id, { finalOdometer, fuelConsumed }) => {
       );
     }
 
-    const [
-      vehicle,
-      driver,
-      otherDispatchedVehicleTrip,
-      otherDispatchedDriverTrip,
-      activeMaintenance
-    ] = await Promise.all([
-      Vehicle.findById(trip.vehicle).session(session).lean(),
-      Driver.findById(trip.driver).session(session).lean(),
-      Trip.exists({ _id: { $ne: id }, vehicle: trip.vehicle, status: 'Dispatched' }).session(session),
-      Trip.exists({ _id: { $ne: id }, driver: trip.driver, status: 'Dispatched' }).session(session),
-      MaintenanceLog.exists({
-        vehicle: trip.vehicle,
-        status: { $in: ACTIVE_MAINTENANCE_STATUSES }
-      }).session(session)
-    ]);
-
-    if (!vehicle) {
-      throw new AppError('Assigned vehicle not found.', 404, 'VEHICLE_NOT_FOUND');
-    }
-
-    if (!driver) {
-      throw new AppError('Assigned driver not found.', 404, 'DRIVER_NOT_FOUND');
-    }
-
-    if (
-      typeof trip.initialOdometer === 'number' &&
-      Number.isFinite(trip.initialOdometer) &&
-      finalOdometer < trip.initialOdometer
-    ) {
-      throw new AppError(
-        `Final odometer (${finalOdometer} km) cannot be below trip initial odometer (${trip.initialOdometer} km).`,
-        400,
-        'INVALID_ODOMETER'
-      );
-    }
-
-    if (finalOdometer < vehicle.odometer) {
-      throw new AppError(
-        `Final odometer (${finalOdometer} km) cannot decrease current vehicle odometer (${vehicle.odometer} km).`,
-        400,
-        'INVALID_ODOMETER'
-      );
-    }
-
-    if (otherDispatchedVehicleTrip) {
-      throw new AppError(
-        'Cannot release vehicle because it is assigned to another active dispatched trip.',
-        409,
-        'VEHICLE_CONFLICT'
-      );
-    }
-
-    if (otherDispatchedDriverTrip) {
-      throw new AppError(
-        'Cannot release driver because they are assigned to another active dispatched trip.',
-        409,
-        'DRIVER_CONFLICT'
-      );
-    }
-
-    const nextVehicleStatus = resolveVehicleReleaseStatus(
-      vehicle.status,
-      Boolean(activeMaintenance)
-    );
-    const nextDriverStatus = resolveDriverReleaseStatus(
-      driver.status,
-      driver.licenseExpiryDate
-    );
-
-    const updatedVehicle = await Vehicle.findOneAndUpdate(
-      { _id: trip.vehicle, status: vehicle.status, odometer: { $lte: finalOdometer } },
-      { $set: { status: nextVehicleStatus, odometer: finalOdometer } },
-      { new: true, runValidators: true, session }
-    ).lean();
-
-    if (!updatedVehicle) {
-      throw new AppError(
-        'Assigned vehicle odometer or status changed concurrently. Please retry completion.',
-        409,
-        'VEHICLE_CONFLICT'
-      );
-    }
-
-    const updatedDriver = await Driver.findOneAndUpdate(
-      { _id: trip.driver, status: driver.status },
-      { $set: { status: nextDriverStatus } },
-      { new: true, runValidators: true, session }
-    ).lean();
-
-    if (!updatedDriver) {
-      throw new AppError(
-        'Assigned driver status changed concurrently. Please retry completion.',
-        409,
-        'DRIVER_CONFLICT'
-      );
-    }
-
-    const actualDistance =
-      typeof trip.initialOdometer === 'number' && Number.isFinite(trip.initialOdometer)
-        ? finalOdometer - trip.initialOdometer
-        : null;
+    const { actualDistance } = await validateAndReleaseTripResourcesInSession({
+      tripId: id,
+      trip,
+      resolveOdometer: () => finalOdometer,
+      session
+    });
 
     const completedTrip = await Trip.findOneAndUpdate(
       { _id: id, status: 'Dispatched' },
@@ -597,6 +619,187 @@ export const completeTrip = async (id, { finalOdometer, fuelConsumed }) => {
         'Trip completion conflicted with a concurrent update on the trip, vehicle, or driver. Please retry.',
         409,
         'COMPLETION_CONFLICT'
+      );
+    }
+
+    handlePersistenceError(error);
+  } finally {
+    await session.endSession();
+  }
+};
+
+/**
+ * Cancel a Draft or Dispatched trip while preserving history.
+ * - Draft cancellation updates only the trip (never touches vehicle/driver statuses or odometer).
+ * - Dispatched cancellation executes inside a MongoDB transaction, requires resolved odometer
+ *   (explicit finalOdometer + fuelConsumed, or explicit noMovementOccurred: true matching initialOdometer),
+ *   and safely releases vehicle and driver.
+ *
+ * @param {string} id
+ * @param {{ cancellationReason: string, finalOdometer?: number, fuelConsumed?: number, noMovementOccurred?: boolean }} cancelData
+ */
+export const cancelTrip = async (
+  id,
+  { cancellationReason, finalOdometer, fuelConsumed, noMovementOccurred }
+) => {
+  const existingTrip = await Trip.findById(id).lean();
+  if (!existingTrip) {
+    throw new AppError('Trip not found.', 404, 'TRIP_NOT_FOUND');
+  }
+
+  if (existingTrip.status === 'Completed' || existingTrip.status === 'Cancelled') {
+    throw new AppError(
+      `Cannot cancel trip while status is "${existingTrip.status}".`,
+      409,
+      'TRIP_NOT_CANCELLABLE'
+    );
+  }
+
+  if (existingTrip.status === 'Draft') {
+    if (
+      finalOdometer !== undefined ||
+      fuelConsumed !== undefined ||
+      noMovementOccurred !== undefined
+    ) {
+      throw new AppError(
+        'Draft trips have not been dispatched and cannot record odometer or fuel values on cancellation.',
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+
+    const cancelledDraft = await Trip.findOneAndUpdate(
+      { _id: id, status: 'Draft' },
+      {
+        $set: {
+          status: 'Cancelled',
+          cancellationReason,
+          cancelledAt: new Date()
+        }
+      },
+      { new: true, runValidators: true }
+    )
+      .populate('vehicle', VEHICLE_POPULATE_SELECT)
+      .populate('driver', DRIVER_POPULATE_SELECT)
+      .lean();
+
+    if (!cancelledDraft) {
+      throw new AppError(
+        'Trip could not be cancelled as Draft because its status changed concurrently.',
+        409,
+        'TRIP_NOT_CANCELLABLE'
+      );
+    }
+
+    return attachDerivedTripTelemetry(cancelledDraft);
+  }
+
+  // Dispatched trip cancellation requires atomic transaction & resolved odometer
+  const session = await mongoose.startSession();
+
+  try {
+    session.startTransaction();
+
+    const trip = await Trip.findById(id).session(session).lean();
+    if (!trip) {
+      throw new AppError('Trip not found.', 404, 'TRIP_NOT_FOUND');
+    }
+
+    if (trip.status !== 'Dispatched') {
+      throw new AppError(
+        `Cannot cancel trip while status is "${trip.status}".`,
+        409,
+        'TRIP_NOT_CANCELLABLE'
+      );
+    }
+
+    const resolveCancelOdometer = (currentTrip, currentVehicle) => {
+      if (finalOdometer !== undefined) {
+        return finalOdometer;
+      }
+
+      if (noMovementOccurred === true) {
+        if (
+          typeof currentTrip.initialOdometer !== 'number' ||
+          !Number.isFinite(currentTrip.initialOdometer) ||
+          currentVehicle.odometer !== currentTrip.initialOdometer
+        ) {
+          throw new AppError(
+            'Cannot confirm zero movement because vehicle odometer differs from trip initial odometer or initial odometer is unavailable. Supply finalOdometer instead.',
+            409,
+            'ODOMETER_MISMATCH'
+          );
+        }
+        return currentTrip.initialOdometer;
+      }
+
+      throw new AppError(
+        'Cancelling a Dispatched trip requires either finalOdometer and fuelConsumed, or explicit confirmation noMovementOccurred: true.',
+        400,
+        'ODOMETER_RESOLUTION_REQUIRED'
+      );
+    };
+
+    const { finalOdometer: resolvedOdometer, actualDistance } =
+      await validateAndReleaseTripResourcesInSession({
+        tripId: id,
+        trip,
+        resolveOdometer: resolveCancelOdometer,
+        session
+      });
+
+    const resolvedFuel = fuelConsumed !== undefined ? fuelConsumed : 0;
+
+    const cancelledTrip = await Trip.findOneAndUpdate(
+      { _id: id, status: 'Dispatched' },
+      {
+        $set: {
+          status: 'Cancelled',
+          cancellationReason,
+          cancelledAt: new Date(),
+          finalOdometer: resolvedOdometer,
+          actualDistance,
+          fuelConsumed: resolvedFuel
+        }
+      },
+      { new: true, runValidators: true, session }
+    )
+      .populate('vehicle', VEHICLE_POPULATE_SELECT)
+      .populate('driver', DRIVER_POPULATE_SELECT)
+      .lean();
+
+    if (!cancelledTrip) {
+      throw new AppError(
+        'Trip could not be cancelled because its status changed concurrently.',
+        409,
+        'TRIP_NOT_CANCELLABLE'
+      );
+    }
+
+    await session.commitTransaction();
+    return attachDerivedTripTelemetry(cancelledTrip);
+  } catch (error) {
+    if (session.inTransaction()) {
+      await session.abortTransaction();
+    }
+
+    if (error instanceof AppError) {
+      throw error;
+    }
+
+    if (isTransactionUnsupportedError(error)) {
+      throw new AppError(
+        'Atomic trip cancellation requires a MongoDB deployment with transaction support (replica set or Atlas cluster).',
+        500,
+        'TRANSACTION_NOT_SUPPORTED'
+      );
+    }
+
+    if (isTransactionConflictError(error)) {
+      throw new AppError(
+        'Trip cancellation conflicted with a concurrent update on the trip, vehicle, or driver. Please retry.',
+        409,
+        'CANCELLATION_CONFLICT'
       );
     }
 

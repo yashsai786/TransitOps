@@ -60,6 +60,16 @@ const tripSchema = new mongoose.Schema(
       type: Date,
       default: null
     },
+    cancelledAt: {
+      type: Date,
+      default: null
+    },
+    cancellationReason: {
+      type: String,
+      trim: true,
+      maxlength: [500, 'Cancellation reason cannot exceed 500 characters'],
+      default: null
+    },
     status: {
       type: String,
       enum: {

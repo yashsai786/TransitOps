@@ -4,6 +4,7 @@ import {
   validateCreateTripPayload,
   validateUpdateTripPayload,
   validateCompleteTripPayload,
+  validateCancelTripPayload,
   validateTripQueryParams,
   validateEligibleVehiclesQueryParams,
   validateEligibleDriversQueryParams
@@ -172,6 +173,28 @@ export const completeTrip = async (req, res, next) => {
     res.status(200).json({
       success: true,
       message: 'Trip completed successfully.',
+      data: {
+        trip
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * PATCH /api/trips/:id/cancel
+ * Cancel a Draft or Dispatched trip while preserving history and safely releasing resources.
+ */
+export const cancelTrip = async (req, res, next) => {
+  try {
+    const tripId = validateTripId(req.params.id);
+    const cancelData = validateCancelTripPayload(req.body);
+    const trip = await tripService.cancelTrip(tripId, cancelData);
+
+    res.status(200).json({
+      success: true,
+      message: 'Trip cancelled successfully.',
       data: {
         trip
       }

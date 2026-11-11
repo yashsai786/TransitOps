@@ -531,3 +531,107 @@ export const validateCompleteTripPayload = (body) => {
     fuelConsumed: body.fuelConsumed
   };
 };
+
+const CANCEL_ALLOWED_FIELDS = [
+  'cancellationReason',
+  'finalOdometer',
+  'fuelConsumed',
+  'noMovementOccurred'
+];
+const MIN_CANCELLATION_REASON_LENGTH = 3;
+const MAX_CANCELLATION_REASON_LENGTH = 500;
+
+/**
+ * Validate payload for PATCH /api/trips/:id/cancel.
+ * Requires a meaningful cancellationReason (3–500 chars) and validates optional
+ * partial-journey odometer/fuel fields or explicit noMovementOccurred confirmation.
+ * @param {Object} body
+ */
+export const validateCancelTripPayload = (body) => {
+  if (!isPlainObject(body)) {
+    throw new AppError('Request body must be a valid JSON object.', 400, 'VALIDATION_ERROR');
+  }
+
+  const keys = Object.keys(body);
+  const unexpectedFields = keys.filter((field) => !CANCEL_ALLOWED_FIELDS.includes(field));
+  if (unexpectedFields.length > 0) {
+    throw new AppError(
+      `Unexpected or disallowed field(s) provided: ${unexpectedFields.join(', ')}.`,
+      400,
+      'INVALID_FIELDS'
+    );
+  }
+
+  if (
+    typeof body.cancellationReason !== 'string' ||
+    body.cancellationReason.trim().length < MIN_CANCELLATION_REASON_LENGTH
+  ) {
+    throw new AppError(
+      `Cancellation reason is required and must be at least ${MIN_CANCELLATION_REASON_LENGTH} characters.`,
+      400,
+      'VALIDATION_ERROR'
+    );
+  }
+
+  const trimmedReason = body.cancellationReason.trim();
+  if (trimmedReason.length > MAX_CANCELLATION_REASON_LENGTH) {
+    throw new AppError(
+      `Cancellation reason cannot exceed ${MAX_CANCELLATION_REASON_LENGTH} characters.`,
+      400,
+      'VALIDATION_ERROR'
+    );
+  }
+
+  const result = {
+    cancellationReason: trimmedReason
+  };
+
+  if (body.noMovementOccurred !== undefined) {
+    if (typeof body.noMovementOccurred !== 'boolean') {
+      throw new AppError(
+        'noMovementOccurred must be a boolean value.',
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    result.noMovementOccurred = body.noMovementOccurred;
+  }
+
+  if (body.finalOdometer !== undefined) {
+    if (result.noMovementOccurred === true) {
+      throw new AppError(
+        'Cannot specify both noMovementOccurred: true and a finalOdometer reading.',
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    if (!isFiniteNumber(body.finalOdometer) || body.finalOdometer < 0) {
+      throw new AppError(
+        'Final odometer must be a finite non-negative number.',
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    if (body.fuelConsumed === undefined) {
+      throw new AppError(
+        'fuelConsumed is required when finalOdometer is provided.',
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    result.finalOdometer = body.finalOdometer;
+  }
+
+  if (body.fuelConsumed !== undefined) {
+    if (!isFiniteNumber(body.fuelConsumed) || body.fuelConsumed < 0) {
+      throw new AppError(
+        'Fuel consumed must be a finite non-negative number.',
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    result.fuelConsumed = body.fuelConsumed;
+  }
+
+  return result;
+};
