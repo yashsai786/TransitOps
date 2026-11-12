@@ -1,0 +1,548 @@
+{
+  "info": {
+    "name": "TransitOps — Trip & Dispatch Lifecycle API",
+    "description": "Comprehensive Postman collection covering Trip CRUD, eligible vehicle/driver lookups, atomic dispatch, completion with odometer/fuel sync, Draft & Dispatched cancellation, validation, conflicts, and RBAC on /api/trips.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:5000/api",
+      "type": "string"
+    },
+    {
+      "key": "token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "readOnlyToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "tripId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "vehicleId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "driverId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "finalOdometer",
+      "value": "10185",
+      "type": "string"
+    },
+    {
+      "key": "fuelConsumed",
+      "value": "15",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "01 - Eligible Resource Lookups",
+      "item": [
+        {
+          "name": "GET Eligible Vehicles (Filtered by Cargo Weight)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Eligible vehicles returned with 200 OK', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "  pm.expect(json.data.vehicles).to.be.an('array');",
+                  "  if (json.data.vehicles.length > 0 && !pm.collectionVariables.get('vehicleId')) {",
+                  "    pm.collectionVariables.set('vehicleId', json.data.vehicles[0]._id);",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": "{{baseUrl}}/trips/eligible-vehicles?cargoWeight=400&page=1&limit=10"
+          }
+        },
+        {
+          "name": "GET Eligible Drivers",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Eligible drivers returned with 200 OK', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "  pm.expect(json.data.drivers).to.be.an('array');",
+                  "  if (json.data.drivers.length > 0 && !pm.collectionVariables.get('driverId')) {",
+                  "    pm.collectionVariables.set('driverId', json.data.drivers[0]._id);",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": "{{baseUrl}}/trips/eligible-drivers?page=1&limit=10"
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 - Trip CRUD & Lifecycle (Draft -> Dispatched -> Completed)",
+      "item": [
+        {
+          "name": "POST Create Draft Trip",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Draft trip created with 201 Created', function () {",
+                  "  pm.response.to.have.status(201);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "  pm.expect(json.data.trip.status).to.eql('Draft');",
+                  "  pm.collectionVariables.set('tripId', json.data.trip._id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"source\": \"Ahmedabad Hub\",\n  \"destination\": \"Vadodara Depot\",\n  \"vehicle\": \"{{vehicleId}}\",\n  \"driver\": \"{{driverId}}\",\n  \"cargoWeight\": 400,\n  \"plannedDistance\": 180\n}"
+            },
+            "url": "{{baseUrl}}/trips"
+          }
+        },
+        {
+          "name": "GET All Trips (Search, Filter, Sort, Paginate)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Retrieves paginated trips with 200 OK', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "  pm.expect(json.data.trips).to.be.an('array');",
+                  "  pm.expect(json.data.pagination).to.have.property('totalRecords');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": "{{baseUrl}}/trips?search=Ahmedabad&status=Draft&page=1&limit=10&sortBy=createdAt&sortOrder=desc"
+          }
+        },
+        {
+          "name": "GET Single Trip By ID",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Retrieves trip by ID with populated references', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.data.trip._id).to.eql(pm.collectionVariables.get('tripId'));",
+                  "  pm.expect(json.data.trip.vehicle).to.have.property('registrationNumber');",
+                  "  pm.expect(json.data.trip.driver).to.have.property('name');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": "{{baseUrl}}/trips/{{tripId}}"
+          }
+        },
+        {
+          "name": "PUT Update Draft Trip",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Updates Draft trip with 200 OK', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.data.trip.destination).to.eql('Surat Terminal');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"destination\": \"Surat Terminal\",\n  \"plannedDistance\": 180\n}"
+            },
+            "url": "{{baseUrl}}/trips/{{tripId}}"
+          }
+        },
+        {
+          "name": "PATCH Dispatch Draft Trip",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Atomically dispatches trip with 200 OK', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.data.trip.status).to.eql('Dispatched');",
+                  "  pm.expect(json.data.trip.initialOdometer).to.be.a('number');",
+                  "  pm.expect(json.data.trip.dispatchedAt).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": "{{baseUrl}}/trips/{{tripId}}/dispatch"
+          }
+        },
+        {
+          "name": "PATCH Complete Dispatched Trip",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Completes trip and synchronizes odometer and fuel', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.data.trip.status).to.eql('Completed');",
+                  "  pm.expect(json.data.trip.finalOdometer).to.eql(Number(pm.collectionVariables.get('finalOdometer')));",
+                  "  pm.expect(json.data.trip.fuelConsumed).to.eql(Number(pm.collectionVariables.get('fuelConsumed')));",
+                  "  pm.expect(json.data.trip.actualDistance).to.be.a('number');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"finalOdometer\": {{finalOdometer}},\n  \"fuelConsumed\": {{fuelConsumed}}\n}"
+            },
+            "url": "{{baseUrl}}/trips/{{tripId}}/complete"
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 - Cancellation & Draft Deletion",
+      "item": [
+        {
+          "name": "POST Create Draft Trip for Cancellation",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Draft trip created for cancellation', function () {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.collectionVariables.set('tripId', pm.response.json().data.trip._id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"source\": \"Rajkot Yard\",\n  \"destination\": \"Jamnagar Hub\",\n  \"vehicle\": \"{{vehicleId}}\",\n  \"driver\": \"{{driverId}}\",\n  \"cargoWeight\": 250,\n  \"plannedDistance\": 90\n}"
+            },
+            "url": "{{baseUrl}}/trips"
+          }
+        },
+        {
+          "name": "PATCH Cancel Draft Trip",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Draft trip cancelled with reason and timestamp', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.data.trip.status).to.eql('Cancelled');",
+                  "  pm.expect(json.data.trip.cancellationReason).to.be.a('string');",
+                  "  pm.expect(json.data.trip.cancelledAt).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"cancellationReason\": \"Customer rescheduled shipment window\"\n}"
+            },
+            "url": "{{baseUrl}}/trips/{{tripId}}/cancel"
+          }
+        },
+        {
+          "name": "POST Create Unused Draft Trip for Deletion",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Draft trip created for deletion', function () {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.collectionVariables.set('tripId', pm.response.json().data.trip._id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"source\": \"Temp Origin\",\n  \"destination\": \"Temp Destination\",\n  \"vehicle\": \"{{vehicleId}}\",\n  \"driver\": \"{{driverId}}\",\n  \"cargoWeight\": 100\n}"
+            },
+            "url": "{{baseUrl}}/trips"
+          }
+        },
+        {
+          "name": "DELETE Unused Draft Trip",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Unused Draft trip deleted with 200 OK', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().success).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": "{{baseUrl}}/trips/{{tripId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 - Negative Validation, Conflicts & RBAC",
+      "item": [
+        {
+          "name": "POST Cargo Exceeding Vehicle Capacity (409)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Excess cargo weight rejected with 409 Conflict', function () {",
+                  "  pm.response.to.have.status(409);",
+                  "  pm.expect(pm.response.json().error.code).to.eql('CARGO_CAPACITY_EXCEEDED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"source\": \"Ahmedabad\",\n  \"destination\": \"Pune\",\n  \"vehicle\": \"{{vehicleId}}\",\n  \"driver\": \"{{driverId}}\",\n  \"cargoWeight\": 9999999\n}"
+            },
+            "url": "{{baseUrl}}/trips"
+          }
+        },
+        {
+          "name": "POST Invalid Non-Draft Status & Zero Cargo (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Invalid initial status rejected with 400 Bad Request', function () {",
+                  "  pm.response.to.have.status(400);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"source\": \"A\",\n  \"destination\": \"B\",\n  \"vehicle\": \"{{vehicleId}}\",\n  \"driver\": \"{{driverId}}\",\n  \"cargoWeight\": 0,\n  \"status\": \"Dispatched\"\n}"
+            },
+            "url": "{{baseUrl}}/trips"
+          }
+        },
+        {
+          "name": "GET Trips Without JWT (401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Missing JWT rejected with 401 Unauthorized', function () {",
+                  "  pm.response.to.have.status(401);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/trips"
+          }
+        },
+        {
+          "name": "GET Trips With Invalid JWT (401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Invalid JWT rejected with 401 Unauthorized', function () {",
+                  "  pm.response.to.have.status(401);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer invalid.jwt.token" }
+            ],
+            "url": "{{baseUrl}}/trips"
+          }
+        },
+        {
+          "name": "POST Create Trip With Insufficient Role (403)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Insufficient role rejected with 403 Forbidden', function () {",
+                  "  pm.response.to.have.status(403);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{readOnlyToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"source\": \"A\",\n  \"destination\": \"B\",\n  \"vehicle\": \"{{vehicleId}}\",\n  \"driver\": \"{{driverId}}\",\n  \"cargoWeight\": 100\n}"
+            },
+            "url": "{{baseUrl}}/trips"
+          }
+        }
+      ]
+    }
+  ]
+}
