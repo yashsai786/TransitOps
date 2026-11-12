@@ -144,6 +144,68 @@ export const deleteTrip = async (id) => {
 };
 
 /**
+ * Atomically dispatch a Draft trip via PATCH /api/trips/:id/dispatch.
+ * @param {string} id
+ * @returns {Promise<{ trip: Object, message: string }>}
+ */
+export const dispatchTrip = async (id) => {
+  const response = await apiClient.patch(`/trips/${encodeURIComponent(id)}/dispatch`);
+
+  return {
+    trip: response.data?.data?.trip || null,
+    message: response.data?.message || 'Trip dispatched successfully.'
+  };
+};
+
+/**
+ * Atomically complete a Dispatched trip via PATCH /api/trips/:id/complete.
+ * @param {string} id
+ * @param {{ finalOdometer: number | string, fuelConsumed: number | string }} data
+ * @returns {Promise<{ trip: Object, message: string }>}
+ */
+export const completeTrip = async (id, data = {}) => {
+  const payload = {
+    finalOdometer: Number(data.finalOdometer),
+    fuelConsumed: Number(data.fuelConsumed)
+  };
+  const response = await apiClient.patch(`/trips/${encodeURIComponent(id)}/complete`, payload);
+
+  return {
+    trip: response.data?.data?.trip || null,
+    message: response.data?.message || 'Trip completed successfully.'
+  };
+};
+
+/**
+ * Cancel a Draft or Dispatched trip via PATCH /api/trips/:id/cancel.
+ * @param {string} id
+ * @param {{ cancellationReason: string, noMovementOccurred?: boolean, finalOdometer?: number | string, fuelConsumed?: number | string }} data
+ * @returns {Promise<{ trip: Object, message: string }>}
+ */
+export const cancelTrip = async (id, data = {}) => {
+  const payload = {
+    cancellationReason: typeof data.cancellationReason === 'string' ? data.cancellationReason.trim() : ''
+  };
+
+  if (data.noMovementOccurred === true) {
+    payload.noMovementOccurred = true;
+  }
+  if (data.finalOdometer !== undefined && data.finalOdometer !== '') {
+    payload.finalOdometer = Number(data.finalOdometer);
+  }
+  if (data.fuelConsumed !== undefined && data.fuelConsumed !== '') {
+    payload.fuelConsumed = Number(data.fuelConsumed);
+  }
+
+  const response = await apiClient.patch(`/trips/${encodeURIComponent(id)}/cancel`, payload);
+
+  return {
+    trip: response.data?.data?.trip || null,
+    message: response.data?.message || 'Trip cancelled successfully.'
+  };
+};
+
+/**
  * Retrieve eligible vehicles for trip planning via GET /api/trips/eligible-vehicles.
  * @param {Object} [queryParams]
  * @param {Object} [config]
@@ -225,6 +287,9 @@ export default {
   createTrip,
   updateTrip,
   deleteTrip,
+  dispatchTrip,
+  completeTrip,
+  cancelTrip,
   getEligibleVehicles,
   getEligibleDrivers
 };

@@ -14,14 +14,19 @@ import {
   Plus,
   Pencil,
   Trash2,
-  CheckCircle2
+  CheckCircle2,
+  Send,
+  CheckSquare,
+  Ban
 } from 'lucide-react';
-import { getTrips, deleteTrip } from '../services/tripService.js';
+import { getTrips, deleteTrip, dispatchTrip } from '../services/tripService.js';
 import { StatusBadge } from '../components/StatusBadge.jsx';
 import { PermissionGuard } from '../components/PermissionGuard.jsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.jsx';
 import { TripDetailsModal } from '../components/trips/TripDetailsModal.jsx';
 import { TripForm } from '../components/trips/TripForm.jsx';
+import { CompleteTripForm } from '../components/trips/CompleteTripForm.jsx';
+import { CancelTripDialog } from '../components/trips/CancelTripDialog.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 
 const TRIP_STATUSES = [
@@ -83,6 +88,7 @@ export const DispatchesPage = () => {
   const { hasPermission, hasAnyPermission } = useAuth();
   const canCreateTrip = hasAnyPermission(['trips:create', 'trips:manage']);
   const canUpdateTrip = hasAnyPermission(['trips:update', 'trips:manage']);
+  const canDispatchTrip = hasAnyPermission(['trips:dispatch', 'trips:manage']);
   const canDeleteTrip = hasPermission('trips:manage');
 
   const [trips, setTrips] = useState([]);
@@ -113,6 +119,13 @@ export const DispatchesPage = () => {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [deleteError, setDeleteError] = useState(null);
+
+  const [dispatchTarget, setDispatchTarget] = useState(null);
+  const [dispatchLoading, setDispatchLoading] = useState(false);
+  const [dispatchError, setDispatchError] = useState(null);
+
+  const [completeTarget, setCompleteTarget] = useState(null);
+  const [cancelTarget, setCancelTarget] = useState(null);
 
   const requestSequenceRef = useRef(0);
   const abortControllerRef = useRef(null);
@@ -260,6 +273,65 @@ export const DispatchesPage = () => {
     }
   };
 
+  const handleOpenDispatchDialog = (trip) => {
+    if (!canDispatchTrip || trip?.status !== 'Draft') {
+      return;
+    }
+    setDispatchError(null);
+    setDispatchTarget(trip);
+  };
+
+  const handleConfirmDispatch = async () => {
+    if (!dispatchTarget || dispatchLoading) {
+      return;
+    }
+
+    setDispatchLoading(true);
+    setDispatchError(null);
+
+    try {
+      const result = await dispatchTrip(dispatchTarget._id);
+      setDispatchTarget(null);
+      setSuccessMessage(result?.message || 'Trip dispatched successfully.');
+      fetchTrips();
+    } catch (err) {
+      setDispatchError(
+        err?.message || 'Unable to dispatch trip. Assigned resources may no longer be eligible.'
+      );
+      if (err?.status === 409 || err?.status === 404) {
+        fetchTrips();
+      }
+    } finally {
+      setDispatchLoading(false);
+    }
+  };
+
+  const handleOpenCompleteModal = (trip) => {
+    if (!canUpdateTrip || trip?.status !== 'Dispatched') {
+      return;
+    }
+    setCompleteTarget(trip);
+  };
+
+  const handleCompleteSuccess = (result) => {
+    setCompleteTarget(null);
+    setSuccessMessage(result?.message || 'Trip completed successfully.');
+    fetchTrips();
+  };
+
+  const handleOpenCancelDialog = (trip) => {
+    if (!canUpdateTrip || (trip?.status !== 'Draft' && trip?.status !== 'Dispatched')) {
+      return;
+    }
+    setCancelTarget(trip);
+  };
+
+  const handleCancelSuccess = (result) => {
+    setCancelTarget(null);
+    setSuccessMessage(result?.message || 'Trip cancelled successfully.');
+    fetchTrips();
+  };
+
   const handleStatusChange = (event) => {
     setStatusFilter(event.target.value);
     setPage(1);
@@ -305,6 +377,7 @@ export const DispatchesPage = () => {
 
   const renderTripActions = (trip, isMobile = false) => {
     const isDraft = trip.status === 'Draft';
+    const isDispatched = trip.status === 'Dispatched';
     const buttonPad = isMobile ? 'px-3 py-1.5' : 'px-2.5 py-1.5';
 
     return (
@@ -329,6 +402,45 @@ export const DispatchesPage = () => {
           >
             <Pencil className="w-3 h-3" />
             <span>Edit</span>
+          </button>
+        )}
+
+        {isDraft && canDispatchTrip && (
+          <button
+            type="button"
+            onClick={() => handleOpenDispatchDialog(trip)}
+            title={`Dispatch trip (${trip.source} to ${trip.destination})`}
+            aria-label={`Dispatch trip from ${trip.source} to ${trip.destination}`}
+            className={`inline-flex items-center gap-1 ${buttonPad} rounded-lg text-xs font-medium bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 border border-sky-500/30 transition-colors`}
+          >
+            <Send className="w-3 h-3" />
+            <span>Dispatch</span>
+          </button>
+        )}
+
+        {isDispatched && canUpdateTrip && (
+          <button
+            type="button"
+            onClick={() => handleOpenCompleteModal(trip)}
+            title={`Complete trip (${trip.source} to ${trip.destination})`}
+            aria-label={`Complete trip from ${trip.source} to ${trip.destination}`}
+            className={`inline-flex items-center gap-1 ${buttonPad} rounded-lg text-xs font-medium bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 transition-colors`}
+          >
+            <CheckSquare className="w-3 h-3" />
+            <span>Complete</span>
+          </button>
+        )}
+
+        {(isDraft || isDispatched) && canUpdateTrip && (
+          <button
+            type="button"
+            onClick={() => handleOpenCancelDialog(trip)}
+            title={`Cancel trip (${trip.source} to ${trip.destination})`}
+            aria-label={`Cancel trip from ${trip.source} to ${trip.destination}`}
+            className={`inline-flex items-center gap-1 ${buttonPad} rounded-lg text-xs font-medium bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/25 transition-colors`}
+          >
+            <Ban className="w-3 h-3" />
+            <span>Cancel</span>
           </button>
         )}
 
@@ -826,6 +938,83 @@ export const DispatchesPage = () => {
               setDeleteError(null);
             }
           }}
+        />
+      </PermissionGuard>
+
+      {/* Atomic Trip Dispatch Confirmation */}
+      <PermissionGuard anyPermissions={['trips:dispatch', 'trips:manage']}>
+        <ConfirmDialog
+          isOpen={Boolean(dispatchTarget)}
+          title="Dispatch Trip"
+          description={
+            dispatchTarget
+              ? `Confirm dispatching the Draft trip from ${dispatchTarget.source} to ${dispatchTarget.destination}?`
+              : ''
+          }
+          warningNote="Dispatching atomically marks the assigned vehicle and driver as On Trip and captures the vehicle's current odometer as the starting odometer."
+          confirmLabel={dispatchLoading ? 'Dispatching...' : 'Confirm Dispatch'}
+          confirmVariant="emerald"
+          isLoading={dispatchLoading}
+          error={dispatchError}
+          onConfirm={handleConfirmDispatch}
+          onClose={() => {
+            if (!dispatchLoading) {
+              setDispatchTarget(null);
+              setDispatchError(null);
+            }
+          }}
+        >
+          {dispatchTarget && (
+            <dl className="rounded-xl bg-slate-950/60 border border-slate-800 p-3.5 grid grid-cols-2 gap-2.5 text-[11px]">
+              <div>
+                <dt className="text-slate-500">Vehicle</dt>
+                <dd className="text-white font-mono font-semibold mt-0.5">
+                  {dispatchTarget.vehicle?.registrationNumber || '—'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-slate-500">Driver</dt>
+                <dd className="text-white font-semibold mt-0.5">
+                  {dispatchTarget.driver?.name || '—'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-slate-500">Cargo / Capacity</dt>
+                <dd className="text-slate-200 font-mono mt-0.5">
+                  {formatCargoWeight(dispatchTarget.cargoWeight)} /{' '}
+                  {typeof dispatchTarget.vehicle?.maxLoadCapacity === 'number'
+                    ? `${dispatchTarget.vehicle.maxLoadCapacity.toLocaleString()} kg`
+                    : '—'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-slate-500">Planned Distance</dt>
+                <dd className="text-slate-200 font-mono mt-0.5">
+                  {formatPlannedDistance(dispatchTarget.plannedDistance) || 'Not planned'}
+                </dd>
+              </div>
+            </dl>
+          )}
+        </ConfirmDialog>
+      </PermissionGuard>
+
+      {/* Dispatched Trip Completion Modal */}
+      <PermissionGuard anyPermissions={['trips:update', 'trips:manage']}>
+        <CompleteTripForm
+          isOpen={Boolean(completeTarget)}
+          trip={completeTarget}
+          onClose={() => setCompleteTarget(null)}
+          onSuccess={handleCompleteSuccess}
+          onConflictRefresh={fetchTrips}
+        />
+
+        {/* Draft / Dispatched Trip Cancellation Dialog */}
+        <CancelTripDialog
+          isOpen={Boolean(cancelTarget)}
+          trip={cancelTarget}
+          onClose={() => setCancelTarget(null)}
+          onSuccess={handleCancelSuccess}
+          onConflictRefresh={fetchTrips}
         />
       </PermissionGuard>
     </div>

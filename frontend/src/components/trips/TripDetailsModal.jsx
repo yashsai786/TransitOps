@@ -291,32 +291,112 @@ export const TripDetailsModal = ({ isOpen, initialTrip, onClose }) => {
             </div>
           </div>
 
-          {/* Completion Metrics (only when available) */}
-          {hasCompletionMetrics && (
-            <div className="rounded-xl bg-emerald-500/5 border border-emerald-500/20 p-4 space-y-2.5">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
-                Completion Telemetry
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <p className="text-slate-400 text-[11px]">Final Odometer</p>
-                  <p className="text-slate-100 font-mono font-medium mt-0.5">
-                    {typeof trip.finalOdometer === 'number'
-                      ? `${trip.finalOdometer.toLocaleString()} km`
-                      : '—'}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-slate-400 text-[11px]">Fuel Consumed</p>
-                  <p className="text-slate-100 font-mono font-medium mt-0.5">
-                    {typeof trip.fuelConsumed === 'number'
-                      ? `${trip.fuelConsumed.toLocaleString()} L`
-                      : '—'}
-                  </p>
-                </div>
+          {/* Lifecycle Timeline (recorded events only) */}
+          <div className="rounded-xl bg-slate-950/60 border border-slate-800 p-4 space-y-3">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Lifecycle Timeline
+            </p>
+            <ol className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <li className="rounded-lg bg-slate-900/70 border border-slate-800 p-3">
+                <p className="text-[11px] font-semibold text-slate-200">1. Draft Created</p>
+                <p className="text-[11px] text-slate-400 mt-0.5">{formatDateTime(trip.createdAt)}</p>
+              </li>
+
+              <li
+                className={`rounded-lg border p-3 ${
+                  trip.dispatchedAt
+                    ? 'bg-sky-500/10 border-sky-500/30'
+                    : 'bg-slate-900/40 border-slate-800/70'
+                }`}
+              >
+                <p className={`text-[11px] font-semibold ${trip.dispatchedAt ? 'text-sky-300' : 'text-slate-500'}`}>
+                  2. Dispatched
+                </p>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  {trip.dispatchedAt ? formatDateTime(trip.dispatchedAt) : 'Not recorded'}
+                </p>
+              </li>
+
+              <li
+                className={`rounded-lg border p-3 ${
+                  trip.completedAt
+                    ? 'bg-emerald-500/10 border-emerald-500/30'
+                    : trip.cancelledAt
+                      ? 'bg-rose-500/10 border-rose-500/30'
+                      : 'bg-slate-900/40 border-slate-800/70'
+                }`}
+              >
+                <p
+                  className={`text-[11px] font-semibold ${
+                    trip.completedAt
+                      ? 'text-emerald-300'
+                      : trip.cancelledAt
+                        ? 'text-rose-300'
+                        : 'text-slate-500'
+                  }`}
+                >
+                  {trip.cancelledAt ? '3. Cancelled' : '3. Completed'}
+                </p>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  {trip.completedAt
+                    ? formatDateTime(trip.completedAt)
+                    : trip.cancelledAt
+                      ? formatDateTime(trip.cancelledAt)
+                      : 'Not recorded'}
+                </p>
+              </li>
+            </ol>
+
+            {trip.status === 'Cancelled' && trip.cancellationReason && (
+              <div className="rounded-lg bg-rose-500/10 border border-rose-500/25 p-3 text-rose-200">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-rose-300 block mb-0.5">
+                  Cancellation Reason
+                </span>
+                <span>{trip.cancellationReason}</span>
+              </div>
+            )}
+          </div>
+
+          {/* Completion & Odometer Telemetry */}
+          <div className="rounded-xl bg-slate-950/60 border border-slate-800 p-4 space-y-3">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Odometer &amp; Fuel Telemetry
+            </p>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+              <div>
+                <p className="text-slate-500 text-[11px]">Initial Odometer</p>
+                <p className="text-slate-100 font-mono font-medium mt-0.5">
+                  {typeof trip.initialOdometer === 'number' && Number.isFinite(trip.initialOdometer)
+                    ? `${trip.initialOdometer.toLocaleString()} km`
+                    : 'Not recorded'}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500 text-[11px]">Final Odometer</p>
+                <p className="text-slate-100 font-mono font-medium mt-0.5">
+                  {typeof trip.finalOdometer === 'number' && Number.isFinite(trip.finalOdometer)
+                    ? `${trip.finalOdometer.toLocaleString()} km`
+                    : 'Not recorded'}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500 text-[11px]">Actual Distance</p>
+                <p className="text-slate-100 font-mono font-medium mt-0.5">
+                  {typeof trip.actualDistance === 'number' && Number.isFinite(trip.actualDistance)
+                    ? `${trip.actualDistance.toLocaleString()} km`
+                    : 'Not recorded'}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500 text-[11px]">Fuel Consumed</p>
+                <p className="text-slate-100 font-mono font-medium mt-0.5">
+                  {hasCompletionMetrics && typeof trip.fuelConsumed === 'number' && Number.isFinite(trip.fuelConsumed)
+                    ? `${trip.fuelConsumed.toLocaleString()} L`
+                    : 'Not recorded'}
+                </p>
               </div>
             </div>
-          )}
+          </div>
 
           {/* Timestamps */}
           <div className="rounded-xl bg-slate-950/60 border border-slate-800 p-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
