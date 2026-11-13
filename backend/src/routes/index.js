@@ -4,6 +4,7 @@ import authRoutes from './authRoutes.js';
 import vehicleRoutes from './vehicleRoutes.js';
 import driverRoutes from './driverRoutes.js';
 import tripRoutes from './tripRoutes.js';
+import routingRoutes from './routingRoutes.js';
 
 const apiRouter = Router();
 
@@ -21,6 +22,9 @@ apiRouter.use('/drivers', driverRoutes);
 
 // Trip Management
 apiRouter.use('/trips', tripRoutes);
+
+// Location & Routing Services
+apiRouter.use('/routing', routingRoutes);
 
 // Base API route
 apiRouter.get('/', (req, res) => {
@@ -67,6 +71,9 @@ apiRouter.get('/', (req, res) => {
         complete: 'PATCH /api/trips/:id/complete',
         cancel: 'PATCH /api/trips/:id/cancel',
         delete: 'DELETE /api/trips/:id'
+      },
+      routing: {
+        geocode: 'GET /api/routing/geocode?q=<location>&limit=<1-10>'
       }
     }
   });
