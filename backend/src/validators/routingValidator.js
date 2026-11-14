@@ -1,6 +1,12 @@
 import { AppError } from '../utils/AppError.js';
 
 const ALLOWED_GEOCODE_PARAMS = ['q', 'limit'];
+const ALLOWED_CALCULATE_ROUTE_FIELDS = [
+  'sourceLatitude',
+  'sourceLongitude',
+  'destinationLatitude',
+  'destinationLongitude'
+];
 const MIN_QUERY_LENGTH = 2;
 const MAX_QUERY_LENGTH = 200;
 const DEFAULT_LIMIT = 5;
@@ -82,5 +88,79 @@ export const validateGeocodeQueryParams = (query = {}) => {
   return {
     query: trimmedQuery,
     limit
+  };
+};
+
+const parseCoordinateNumber = (value, fieldName, min, max) => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new AppError(
+      `${fieldName} must be a finite number.`,
+      400,
+      'INVALID_COORDINATES'
+    );
+  }
+  if (value < min || value > max) {
+    throw new AppError(
+      `${fieldName} must be between ${min} and ${max}.`,
+      400,
+      'INVALID_COORDINATES'
+    );
+  }
+  return value;
+};
+
+/**
+ * Validate request body for POST /api/routing/calculate.
+ * Rejects malformed, out-of-bounds, unexpected, or identical coordinate pairs.
+ * @param {Object} body
+ * @returns {{ sourceLatitude: number, sourceLongitude: number, destinationLatitude: number, destinationLongitude: number }}
+ */
+export const validateCalculateRoutePayload = (body) => {
+  if (!isPlainObject(body)) {
+    throw new AppError('Request body must be a valid JSON object.', 400, 'VALIDATION_ERROR');
+  }
+
+  const unexpectedFields = Object.keys(body).filter(
+    (field) => !ALLOWED_CALCULATE_ROUTE_FIELDS.includes(field)
+  );
+  if (unexpectedFields.length > 0) {
+    throw new AppError(
+      `Unexpected or disallowed field(s) provided: ${unexpectedFields.join(', ')}.`,
+      400,
+      'INVALID_FIELDS'
+    );
+  }
+
+  const sourceLatitude = parseCoordinateNumber(body.sourceLatitude, 'sourceLatitude', -90, 90);
+  const sourceLongitude = parseCoordinateNumber(body.sourceLongitude, 'sourceLongitude', -180, 180);
+  const destinationLatitude = parseCoordinateNumber(
+    body.destinationLatitude,
+    'destinationLatitude',
+    -90,
+    90
+  );
+  const destinationLongitude = parseCoordinateNumber(
+    body.destinationLongitude,
+    'destinationLongitude',
+    -180,
+    180
+  );
+
+  if (
+    Math.abs(sourceLatitude - destinationLatitude) < 1e-6 &&
+    Math.abs(sourceLongitude - destinationLongitude) < 1e-6
+  ) {
+    throw new AppError(
+      'Source and destination coordinates cannot be identical.',
+      400,
+      'IDENTICAL_COORDINATES'
+    );
+  }
+
+  return {
+    sourceLatitude,
+    sourceLongitude,
+    destinationLatitude,
+    destinationLongitude
   };
 };

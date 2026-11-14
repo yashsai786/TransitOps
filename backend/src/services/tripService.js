@@ -15,6 +15,7 @@ import {
   ACTIVE_MAINTENANCE_STATUSES,
   validateTripResources
 } from './tripValidationService.js';
+import { calculateRoute } from './routingService.js';
 
 const VEHICLE_POPULATE_SELECT = 'registrationNumber model type maxLoadCapacity status';
 const DRIVER_POPULATE_SELECT = 'name licenseCategory licenseExpiryDate status';
@@ -170,6 +171,69 @@ export const getTripById = async (id) => {
   return attachDerivedTripTelemetry(trip);
 };
 
+const EMPTY_ROUTE_METADATA = {
+  sourceCoordinates: null,
+  destinationCoordinates: null,
+  estimatedDuration: null,
+  routeGeometry: null,
+  routingProvider: null,
+  routeCalculatedAt: null
+};
+
+const RECOVERABLE_ROUTING_FALLBACK_CODES = new Set([
+  'ROUTING_UNAVAILABLE',
+  'ROUTING_TIMEOUT',
+  'ROUTING_RATE_LIMITED'
+]);
+
+/**
+ * Derive verified OSRM route metadata when coordinates are provided, or preserve
+ * manual planning compatibility (with null route geometry/duration/provider) when
+ * coordinates are omitted or OSRM is unavailable and a manual distance was supplied.
+ */
+const resolveTripRouteMetadata = async ({
+  sourceCoordinates,
+  destinationCoordinates,
+  plannedDistance
+}) => {
+  if (!sourceCoordinates || !destinationCoordinates) {
+    return {
+      ...EMPTY_ROUTE_METADATA,
+      plannedDistance: plannedDistance !== undefined ? plannedDistance : 0
+    };
+  }
+
+  try {
+    const route = await calculateRoute({
+      sourceLatitude: sourceCoordinates.latitude,
+      sourceLongitude: sourceCoordinates.longitude,
+      destinationLatitude: destinationCoordinates.latitude,
+      destinationLongitude: destinationCoordinates.longitude
+    });
+
+    return {
+      sourceCoordinates: route.sourceCoordinates,
+      destinationCoordinates: route.destinationCoordinates,
+      plannedDistance: route.distanceKm,
+      estimatedDuration: route.durationMinutes,
+      routeGeometry: route.geometry,
+      routingProvider: route.provider,
+      routeCalculatedAt: route.calculatedAt
+    };
+  } catch (error) {
+    if (
+      plannedDistance !== undefined &&
+      RECOVERABLE_ROUTING_FALLBACK_CODES.has(error?.code)
+    ) {
+      return {
+        ...EMPTY_ROUTE_METADATA,
+        plannedDistance
+      };
+    }
+    throw error;
+  }
+};
+
 /**
  * Create a new Draft trip without altering vehicle or driver operational statuses.
  * @param {Object} tripData
@@ -181,9 +245,20 @@ export const createTrip = async (tripData) => {
     cargoWeight: tripData.cargoWeight
   });
 
+  const routeFields = await resolveTripRouteMetadata({
+    sourceCoordinates: tripData.sourceCoordinates,
+    destinationCoordinates: tripData.destinationCoordinates,
+    plannedDistance: tripData.plannedDistance
+  });
+
   try {
     const created = await Trip.create({
-      ...tripData,
+      source: tripData.source,
+      destination: tripData.destination,
+      vehicle: tripData.vehicle,
+      driver: tripData.driver,
+      cargoWeight: tripData.cargoWeight,
+      ...routeFields,
       status: 'Draft'
     });
 
@@ -196,6 +271,7 @@ export const createTrip = async (tripData) => {
 /**
  * Update editable fields on a Draft trip.
  * Revalidates cargo capacity and vehicle/driver eligibility against persisted MongoDB state.
+ * Verifies/invalidates route metadata when locations or coordinates change.
  * Prohibits edits on Dispatched, Completed, or Cancelled trips with 409 Conflict.
  * @param {string} id
  * @param {Object} updates
@@ -225,10 +301,37 @@ export const updateTrip = async (id, updates) => {
     cargoWeight: targetCargoWeight
   });
 
+  const persistedUpdates = { ...updates };
+  const sourceChanged =
+    updates.source !== undefined && updates.source !== existingTrip.source;
+  const destinationChanged =
+    updates.destination !== undefined && updates.destination !== existingTrip.destination;
+  const hasNewCoordinates =
+    Boolean(updates.sourceCoordinates) && Boolean(updates.destinationCoordinates);
+  const explicitlyClearedRoute =
+    updates.sourceCoordinates === null && updates.destinationCoordinates === null;
+
+  if (hasNewCoordinates) {
+    const routeFields = await resolveTripRouteMetadata({
+      sourceCoordinates: updates.sourceCoordinates,
+      destinationCoordinates: updates.destinationCoordinates,
+      plannedDistance: updates.plannedDistance
+    });
+    Object.assign(persistedUpdates, routeFields);
+  } else if (explicitlyClearedRoute || sourceChanged || destinationChanged) {
+    Object.assign(persistedUpdates, EMPTY_ROUTE_METADATA);
+    if (updates.plannedDistance === undefined && existingTrip.routingProvider) {
+      persistedUpdates.plannedDistance = 0;
+    }
+  } else if (updates.plannedDistance !== undefined && existingTrip.routingProvider) {
+    // Manual distance override must not retain stale OSRM route geometry or provider attribution
+    Object.assign(persistedUpdates, EMPTY_ROUTE_METADATA);
+  }
+
   try {
     const updatedTrip = await Trip.findOneAndUpdate(
       { _id: id, status: 'Draft' },
-      { $set: updates },
+      { $set: persistedUpdates },
       { new: true, runValidators: true }
     )
       .populate('vehicle', VEHICLE_POPULATE_SELECT)

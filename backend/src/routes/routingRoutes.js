@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { geocodeLocation } from '../controllers/routingController.js';
+import { geocodeLocation, calculateRoute } from '../controllers/routingController.js';
 import { authenticateToken } from '../middleware/authMiddleware.js';
 import { requireAnyPermission } from '../middleware/rbacMiddleware.js';
 import { PERMISSIONS } from '../config/roles.js';
@@ -18,6 +18,17 @@ router.get(
     PERMISSIONS.TRIPS_MANAGE
   ),
   geocodeLocation
+);
+
+router.post(
+  '/calculate',
+  requireAnyPermission(
+    PERMISSIONS.TRIPS_CREATE,
+    PERMISSIONS.TRIPS_UPDATE,
+    PERMISSIONS.TRIPS_DISPATCH,
+    PERMISSIONS.TRIPS_MANAGE
+  ),
+  calculateRoute
 );
 
 export default router;

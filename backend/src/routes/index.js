@@ -73,7 +73,8 @@ apiRouter.get('/', (req, res) => {
         delete: 'DELETE /api/trips/:id'
       },
       routing: {
-        geocode: 'GET /api/routing/geocode?q=<location>&limit=<1-10>'
+        geocode: 'GET /api/routing/geocode?q=<location>&limit=<1-10>',
+        calculate: 'POST /api/routing/calculate'
       }
     }
   });

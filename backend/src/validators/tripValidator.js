@@ -36,6 +36,8 @@ const ALLOWED_QUERY_PARAMS = [
 const CREATE_ALLOWED_FIELDS = [
   'source',
   'destination',
+  'sourceCoordinates',
+  'destinationCoordinates',
   'vehicle',
   'driver',
   'cargoWeight',
@@ -46,6 +48,8 @@ const CREATE_ALLOWED_FIELDS = [
 const UPDATE_ALLOWED_FIELDS = [
   'source',
   'destination',
+  'sourceCoordinates',
+  'destinationCoordinates',
   'vehicle',
   'driver',
   'cargoWeight',
@@ -130,6 +134,98 @@ const validatePlannedDistance = (value) => {
 };
 
 /**
+ * Normalize either { latitude, longitude } or GeoJSON { type: 'Point', coordinates: [lng, lat] }
+ * into { latitude, longitude }. Returns null only when allowNull is true and value is null.
+ */
+const validateCoordinateInput = (value, fieldName, { allowNull = false } = {}) => {
+  if (value === null && allowNull) {
+    return null;
+  }
+
+  if (!isPlainObject(value)) {
+    throw new AppError(
+      `${fieldName} must be an object with latitude and longitude or a GeoJSON Point.`,
+      400,
+      'INVALID_COORDINATES'
+    );
+  }
+
+  let latitude;
+  let longitude;
+
+  if (value.type === 'Point' && Array.isArray(value.coordinates) && value.coordinates.length === 2) {
+    [longitude, latitude] = value.coordinates;
+  } else {
+    latitude = value.latitude;
+    longitude = value.longitude;
+  }
+
+  if (
+    !isFiniteNumber(latitude) ||
+    !isFiniteNumber(longitude) ||
+    latitude < -90 ||
+    latitude > 90 ||
+    longitude < -180 ||
+    longitude > 180
+  ) {
+    throw new AppError(
+      `${fieldName} must contain valid latitude [-90, 90] and longitude [-180, 180].`,
+      400,
+      'INVALID_COORDINATES'
+    );
+  }
+
+  return { latitude, longitude };
+};
+
+const validateCoordinatePairInputs = (sourceRaw, destinationRaw, { allowNull = false } = {}) => {
+  const hasSource = sourceRaw !== undefined;
+  const hasDestination = destinationRaw !== undefined;
+
+  if (!hasSource && !hasDestination) {
+    return {};
+  }
+
+  if (hasSource !== hasDestination) {
+    throw new AppError(
+      'Both sourceCoordinates and destinationCoordinates must be provided together.',
+      400,
+      'INVALID_COORDINATES'
+    );
+  }
+
+  const sourceCoordinates = validateCoordinateInput(sourceRaw, 'sourceCoordinates', { allowNull });
+  const destinationCoordinates = validateCoordinateInput(destinationRaw, 'destinationCoordinates', {
+    allowNull
+  });
+
+  if (sourceCoordinates === null && destinationCoordinates === null) {
+    return { sourceCoordinates: null, destinationCoordinates: null };
+  }
+
+  if (sourceCoordinates === null || destinationCoordinates === null) {
+    throw new AppError(
+      'sourceCoordinates and destinationCoordinates must both be valid or both be null.',
+      400,
+      'INVALID_COORDINATES'
+    );
+  }
+
+  if (
+    Math.abs(sourceCoordinates.latitude - destinationCoordinates.latitude) < 1e-6 &&
+    Math.abs(sourceCoordinates.longitude - destinationCoordinates.longitude) < 1e-6
+  ) {
+    throw new AppError(
+      'Source and destination coordinates cannot be identical.',
+      400,
+      'IDENTICAL_COORDINATES'
+    );
+  }
+
+  return { sourceCoordinates, destinationCoordinates };
+};
+
+/**
  * Validate MongoDB ObjectId route parameter for trips.
  * @param {string} id
  * @returns {string}
@@ -175,16 +271,23 @@ export const validateCreateTripPayload = (body) => {
   const vehicle = validateObjectId(body.vehicle, 'vehicle ID');
   const driver = validateObjectId(body.driver, 'driver ID');
   const cargoWeight = validateCargoWeight(body.cargoWeight);
-  const plannedDistance =
-    body.plannedDistance !== undefined ? validatePlannedDistance(body.plannedDistance) : 0;
+  const hasPlannedDistance = body.plannedDistance !== undefined;
+  const plannedDistance = hasPlannedDistance
+    ? validatePlannedDistance(body.plannedDistance)
+    : undefined;
+  const { sourceCoordinates, destinationCoordinates } = validateCoordinatePairInputs(
+    body.sourceCoordinates,
+    body.destinationCoordinates
+  );
 
   return {
     source,
     destination,
+    ...(sourceCoordinates ? { sourceCoordinates, destinationCoordinates } : {}),
     vehicle,
     driver,
     cargoWeight,
-    plannedDistance,
+    ...(hasPlannedDistance ? { plannedDistance } : {}),
     status: 'Draft'
   };
 };
@@ -248,6 +351,13 @@ export const validateUpdateTripPayload = (body) => {
   if (Object.prototype.hasOwnProperty.call(body, 'plannedDistance')) {
     updates.plannedDistance = validatePlannedDistance(body.plannedDistance);
   }
+
+  const coordinateUpdates = validateCoordinatePairInputs(
+    body.sourceCoordinates,
+    body.destinationCoordinates,
+    { allowNull: true }
+  );
+  Object.assign(updates, coordinateUpdates);
 
   return updates;
 };
