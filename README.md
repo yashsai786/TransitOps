@@ -94,6 +94,9 @@ JWT_SECRET=your_secure_secret_key
 JWT_EXPIRES_IN=7d
 ADMIN_PROVISION_SECRET=your_secure_admin_provision_secret
 CORS_ORIGIN=http://localhost:5173
+GEOCODING_BASE_URL=https://nominatim.openstreetmap.org
+GEOCODING_USER_AGENT=TransitOps-FleetPlatform/1.0
+OSRM_BASE_URL=https://router.project-osrm.org
 ```
 
 ### Frontend (`frontend/.env`)
@@ -102,6 +105,10 @@ Create `frontend/.env` based on `frontend/.env.example`:
 ```env
 VITE_API_BASE_URL=http://localhost:5000/api
 ```
+
+### Routing & Map Attribution
+- **Geocoding & Routing:** Location search uses OpenStreetMap Nominatim (`GEOCODING_BASE_URL`) and road route calculation uses OSRM (`OSRM_BASE_URL`). Both endpoints are configurable for self-hosted production instances; public demonstration servers have rate limits and no production SLA.
+- **Attribution & Limitations:** Map tiles and geocoding data are attributed to `© OpenStreetMap contributors`. OSRM routes use a standard driving profile and do not account for live traffic or heavy commercial truck restrictions (height, width, axle weight, hazmat, or permits). Manual distance planning remains available if external routing is unavailable.
 
 ---
 

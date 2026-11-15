@@ -1,0 +1,352 @@
+{
+  "info": {
+    "name": "TransitOps — Location Geocoding & OSRM Routing API",
+    "description": "Postman collection for TransitOps Phase 4C routing endpoints: Nominatim geocoding, OSRM route calculation, input validation, authentication, and RBAC authorization.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:5000/api",
+      "type": "string"
+    },
+    {
+      "key": "token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "readOnlyToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "sourceLatitude",
+      "value": "23.0215374",
+      "type": "string"
+    },
+    {
+      "key": "sourceLongitude",
+      "value": "72.5800568",
+      "type": "string"
+    },
+    {
+      "key": "destinationLatitude",
+      "value": "22.2973142",
+      "type": "string"
+    },
+    {
+      "key": "destinationLongitude",
+      "value": "73.1942567",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "01 - Geocoding",
+      "item": [
+        {
+          "name": "GET Geocode Valid Location (Ahmedabad)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Returns normalized locations array', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "  pm.expect(json.data.locations).to.be.an('array').that.is.not.empty;",
+                  "  pm.expect(json.data.locations[0].latitude).to.be.a('number');",
+                  "  pm.expect(json.data.locations[0].longitude).to.be.a('number');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/routing/geocode?q=Ahmedabad, Gujarat, India&limit=5",
+              "host": ["{{baseUrl}}"],
+              "path": ["routing", "geocode"],
+              "query": [
+                { "key": "q", "value": "Ahmedabad, Gujarat, India" },
+                { "key": "limit", "value": "5" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "GET Geocode Missing Query (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', function () {",
+                  "  pm.response.to.have.status(400);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/routing/geocode",
+              "host": ["{{baseUrl}}"],
+              "path": ["routing", "geocode"]
+            }
+          }
+        },
+        {
+          "name": "GET Geocode Invalid Limit (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400 for out-of-range limit', function () {",
+                  "  pm.response.to.have.status(400);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/routing/geocode?q=Ahmedabad&limit=25",
+              "host": ["{{baseUrl}}"],
+              "path": ["routing", "geocode"],
+              "query": [
+                { "key": "q", "value": "Ahmedabad" },
+                { "key": "limit", "value": "25" }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 - OSRM Route Calculation",
+      "item": [
+        {
+          "name": "POST Calculate Valid Route",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Returns km distance, duration, and GeoJSON geometry', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "  pm.expect(json.data.distanceKm).to.be.a('number').above(0);",
+                  "  pm.expect(json.data.durationMinutes).to.be.a('number').above(0);",
+                  "  pm.expect(json.data.geometry.type).to.eql('LineString');",
+                  "  pm.expect(json.data.provider).to.eql('osrm');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sourceLatitude\": {{sourceLatitude}},\n  \"sourceLongitude\": {{sourceLongitude}},\n  \"destinationLatitude\": {{destinationLatitude}},\n  \"destinationLongitude\": {{destinationLongitude}}\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/routing/calculate",
+              "host": ["{{baseUrl}}"],
+              "path": ["routing", "calculate"]
+            }
+          }
+        },
+        {
+          "name": "POST Calculate Invalid Coordinates (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400 for out-of-range latitude', function () {",
+                  "  pm.response.to.have.status(400);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sourceLatitude\": 95.0,\n  \"sourceLongitude\": 72.58,\n  \"destinationLatitude\": 22.30,\n  \"destinationLongitude\": 73.19\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/routing/calculate",
+              "host": ["{{baseUrl}}"],
+              "path": ["routing", "calculate"]
+            }
+          }
+        },
+        {
+          "name": "POST Calculate Missing Coordinates (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400 for missing destination coordinates', function () {",
+                  "  pm.response.to.have.status(400);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sourceLatitude\": {{sourceLatitude}},\n  \"sourceLongitude\": {{sourceLongitude}}\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/routing/calculate",
+              "host": ["{{baseUrl}}"],
+              "path": ["routing", "calculate"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 - Security & Authorization",
+      "item": [
+        {
+          "name": "GET Geocode Missing JWT (401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 401 without JWT', function () {",
+                  "  pm.response.to.have.status(401);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/routing/geocode?q=Ahmedabad",
+              "host": ["{{baseUrl}}"],
+              "path": ["routing", "geocode"],
+              "query": [{ "key": "q", "value": "Ahmedabad" }]
+            }
+          }
+        },
+        {
+          "name": "POST Calculate Insufficient Permissions (403)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403 for read-only/non-planner role', function () {",
+                  "  pm.response.to.have.status(403);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{readOnlyToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sourceLatitude\": {{sourceLatitude}},\n  \"sourceLongitude\": {{sourceLongitude}},\n  \"destinationLatitude\": {{destinationLatitude}},\n  \"destinationLongitude\": {{destinationLongitude}}\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/routing/calculate",
+              "host": ["{{baseUrl}}"],
+              "path": ["routing", "calculate"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

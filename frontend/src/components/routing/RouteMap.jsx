@@ -38,7 +38,7 @@ const DESTINATION_ICON = createEndpointIcon('destination');
  * Convert a GeoJSON Point ({ type: 'Point', coordinates: [lng, lat] }) or { latitude, longitude }
  * into Leaflet's [latitude, longitude] tuple.
  */
-export const toLeafletPoint = (point) => {
+const toLeafletPoint = (point) => {
   if (!point) {
     return null;
   }
@@ -70,7 +70,7 @@ export const toLeafletPoint = (point) => {
  * Convert a GeoJSON LineString ({ type: 'LineString', coordinates: [[lng, lat], ...] })
  * into Leaflet's [[lat, lng], ...] array.
  */
-export const toLeafletPolyline = (geometry) => {
+const toLeafletPolyline = (geometry) => {
   if (
     !geometry ||
     geometry.type !== 'LineString' ||
