@@ -8,7 +8,12 @@ import {
   AlertTriangle,
   Search,
   Truck,
-  User
+  User,
+  Navigation,
+  Clock,
+  Route as RouteIcon,
+  RotateCcw,
+  Info
 } from 'lucide-react';
 import {
   createTrip,
@@ -16,6 +21,12 @@ import {
   getEligibleVehicles,
   getEligibleDrivers
 } from '../../services/tripService.js';
+import {
+  calculateRoute,
+  formatDurationMinutes
+} from '../../services/routingService.js';
+import { LocationSearch } from '../routing/LocationSearch.jsx';
+import { RouteMap } from '../routing/RouteMap.jsx';
 import { StatusBadge } from '../StatusBadge.jsx';
 import { useAuth } from '../../hooks/useAuth.js';
 
@@ -33,6 +44,62 @@ const formatExpiryDate = (value) => {
     year: 'numeric',
     timeZone: 'UTC'
   });
+};
+
+const geoPointToCoords = (geoPoint) => {
+  if (
+    geoPoint?.type === 'Point' &&
+    Array.isArray(geoPoint.coordinates) &&
+    geoPoint.coordinates.length === 2 &&
+    Number.isFinite(geoPoint.coordinates[0]) &&
+    Number.isFinite(geoPoint.coordinates[1])
+  ) {
+    return {
+      longitude: geoPoint.coordinates[0],
+      latitude: geoPoint.coordinates[1]
+    };
+  }
+  return null;
+};
+
+const getInitialRouteOptions = (initialTrip) => {
+  if (
+    initialTrip?.routeGeometry?.type === 'LineString' &&
+    Array.isArray(initialTrip.routeGeometry.coordinates) &&
+    initialTrip.routeGeometry.coordinates.length >= 2
+  ) {
+    return [
+      {
+        distanceKm: initialTrip.plannedDistance ?? 0,
+        durationMinutes: initialTrip.estimatedDuration ?? null,
+        geometry: initialTrip.routeGeometry,
+        provider: initialTrip.routingProvider || 'osrm'
+      }
+    ];
+  }
+  return [];
+};
+
+const mapRouteError = (err) => {
+  if (!err) {
+    return null;
+  }
+  if (err.status === 401 || err.status === 403) {
+    return 'You are not authorized to calculate road routes.';
+  }
+  if (err.status === 422) {
+    return err.message || 'No drivable road route could be found between the selected locations.';
+  }
+  if (err.status === 429) {
+    return 'Routing rate limit reached. Please wait a moment and retry, or enter distance manually.';
+  }
+  if (err.status === 504) {
+    return 'Route calculation timed out. Please retry or use manual distance entry.';
+  }
+  if (err.isNetworkError || err.status === 0 || err.status >= 500) {
+    return 'Routing service is temporarily unavailable. You can still plan this trip manually.';
+  }
+  return err.message || 'Unable to calculate route. Please verify coordinates or plan manually.';
 };
 
 const getInitialFormState = (initialTrip) => ({
@@ -119,7 +186,25 @@ export const TripForm = ({
   const [driverConflictNote, setDriverConflictNote] = useState(null);
   const [lookupRefreshNonce, setLookupRefreshNonce] = useState(0);
 
+  const [sourceCoords, setSourceCoords] = useState(() =>
+    geoPointToCoords(initialTrip?.sourceCoordinates)
+  );
+  const [destinationCoords, setDestinationCoords] = useState(() =>
+    geoPointToCoords(initialTrip?.destinationCoordinates)
+  );
+  const [routeOptions, setRouteOptions] = useState(() =>
+    getInitialRouteOptions(initialTrip)
+  );
+  const [selectedRouteIndex, setSelectedRouteIndex] = useState(0);
+  const [routeProvider, setRouteProvider] = useState(
+    () => initialTrip?.routingProvider || null
+  );
+  const [routeLoading, setRouteLoading] = useState(false);
+  const [routeError, setRouteError] = useState(null);
+
   const isSubmittingRef = useRef(false);
+  const routeInFlightRef = useRef(false);
+  const routeAbortRef = useRef(null);
   const firstInputRef = useRef(null);
   const vehicleReqSeqRef = useRef(0);
   const driverReqSeqRef = useRef(0);
@@ -137,11 +222,24 @@ export const TripForm = ({
     setDriverSearch('');
     setVehicleConflictNote(null);
     setDriverConflictNote(null);
+    setSourceCoords(geoPointToCoords(initialTrip?.sourceCoordinates));
+    setDestinationCoords(geoPointToCoords(initialTrip?.destinationCoordinates));
+    setRouteOptions(getInitialRouteOptions(initialTrip));
+    setSelectedRouteIndex(0);
+    setRouteProvider(initialTrip?.routingProvider || null);
+    setRouteError(null);
+    setRouteLoading(false);
 
     requestAnimationFrame(() => {
       firstInputRef.current?.focus();
     });
-  }, [isOpen, initialSnapshot]);
+
+    return () => {
+      if (routeAbortRef.current) {
+        routeAbortRef.current.abort();
+      }
+    };
+  }, [isOpen, initialSnapshot, initialTrip]);
 
   // Fetch eligible vehicles whenever modal opens, cargoWeight changes, or vehicleSearch changes
   useEffect(() => {
@@ -418,6 +516,14 @@ export const TripForm = ({
 
   const handleFieldChange = (field, value) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
+    if (field === 'plannedDistance' && routeOptions.length > 0) {
+      // Manual plannedDistance override clears active OSRM route verification
+      setRouteOptions([]);
+      setSelectedRouteIndex(0);
+      setRouteProvider(null);
+      setSourceCoords(null);
+      setDestinationCoords(null);
+    }
     if (field === 'vehicle') {
       setVehicleConflictNote(null);
     }
@@ -435,6 +541,139 @@ export const TripForm = ({
       setApiError(null);
     }
   };
+
+  const invalidateCalculatedRoute = () => {
+    setRouteOptions([]);
+    setSelectedRouteIndex(0);
+    setRouteProvider(null);
+    setRouteError(null);
+  };
+
+  const handleSourceTextChange = (text) => {
+    handleFieldChange('source', text);
+    if (sourceCoords) {
+      setSourceCoords(null);
+      invalidateCalculatedRoute();
+    }
+  };
+
+  const handleDestinationTextChange = (text) => {
+    handleFieldChange('destination', text);
+    if (destinationCoords) {
+      setDestinationCoords(null);
+      invalidateCalculatedRoute();
+    }
+  };
+
+  const handleSelectSourceLocation = (loc) => {
+    handleFieldChange('source', loc.displayName);
+    setSourceCoords({ latitude: loc.latitude, longitude: loc.longitude });
+    invalidateCalculatedRoute();
+  };
+
+  const handleSelectDestinationLocation = (loc) => {
+    handleFieldChange('destination', loc.displayName);
+    setDestinationCoords({ latitude: loc.latitude, longitude: loc.longitude });
+    invalidateCalculatedRoute();
+  };
+
+  const handleClearSourceCoords = () => {
+    setSourceCoords(null);
+    invalidateCalculatedRoute();
+  };
+
+  const handleClearDestinationCoords = () => {
+    setDestinationCoords(null);
+    invalidateCalculatedRoute();
+  };
+
+  const canCalculateRoute = Boolean(
+    sourceCoords &&
+      destinationCoords &&
+      !isSubmitting &&
+      !isNonDraftLocked &&
+      !routeLoading
+  );
+
+  const handleCalculateRoute = async () => {
+    if (!canCalculateRoute || routeInFlightRef.current) {
+      return;
+    }
+
+    if (routeAbortRef.current) {
+      routeAbortRef.current.abort();
+    }
+
+    const controller = new AbortController();
+    routeAbortRef.current = controller;
+    routeInFlightRef.current = true;
+    setRouteLoading(true);
+    setRouteError(null);
+
+    try {
+      const result = await calculateRoute(sourceCoords, destinationCoords, {
+        signal: controller.signal
+      });
+
+      if (controller.signal.aborted || !result) {
+        return;
+      }
+
+      const primary = {
+        distanceKm: result.distanceKm,
+        durationMinutes: result.durationMinutes,
+        geometry: result.geometry,
+        provider: result.provider || 'osrm'
+      };
+      const alternatives = Array.isArray(result.alternatives)
+        ? result.alternatives.map((alt) => ({
+            distanceKm: alt.distanceKm,
+            durationMinutes: alt.durationMinutes,
+            geometry: alt.geometry,
+            provider: result.provider || 'osrm'
+          }))
+        : [];
+
+      setRouteOptions([primary, ...alternatives]);
+      setSelectedRouteIndex(0);
+      setRouteProvider(result.provider || 'osrm');
+      setFormData((prev) => ({
+        ...prev,
+        plannedDistance: String(primary.distanceKm)
+      }));
+      if (fieldErrors.plannedDistance) {
+        setFieldErrors((prev) => {
+          const next = { ...prev };
+          delete next.plannedDistance;
+          return next;
+        });
+      }
+    } catch (err) {
+      if (err?.code === 'ERR_CANCELED' || controller.signal.aborted) {
+        return;
+      }
+      setRouteError(mapRouteError(err));
+    } finally {
+      routeInFlightRef.current = false;
+      if (!controller.signal.aborted) {
+        setRouteLoading(false);
+      }
+    }
+  };
+
+  const handleSelectRouteOption = (index) => {
+    const chosen = routeOptions[index];
+    if (!chosen) {
+      return;
+    }
+    setSelectedRouteIndex(index);
+    setFormData((prev) => ({
+      ...prev,
+      plannedDistance: String(chosen.distanceKm)
+    }));
+  };
+
+  const selectedRoute = routeOptions[selectedRouteIndex] || null;
 
   const validateForm = () => {
     const errors = {};
@@ -511,6 +750,14 @@ export const TripForm = ({
         driver: formData.driver
       };
 
+      if (sourceCoords && destinationCoords && selectedRoute) {
+        payload.sourceCoordinates = sourceCoords;
+        payload.destinationCoordinates = destinationCoords;
+      } else if (isEditMode && initialTrip?.sourceCoordinates) {
+        payload.sourceCoordinates = null;
+        payload.destinationCoordinates = null;
+      }
+
       const result = isEditMode
         ? await updateTrip(initialTrip._id, payload)
         : await createTrip(payload);
@@ -540,7 +787,7 @@ export const TripForm = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby="trip-form-title"
-        className="w-full max-w-2xl rounded-2xl bg-slate-900 border border-slate-800 shadow-2xl overflow-hidden max-h-[92vh] flex flex-col"
+        className="w-full max-w-5xl rounded-2xl bg-slate-900 border border-slate-800 shadow-2xl overflow-hidden max-h-[92vh] flex flex-col"
       >
         {/* Header */}
         <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between gap-4 shrink-0">
@@ -597,106 +844,151 @@ export const TripForm = ({
             </div>
           )}
 
-          {/* Source & Destination */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="trip-source" className="block text-xs font-medium text-slate-300 mb-1.5">
-                Source Location <span className="text-rose-400">*</span>
-              </label>
-              <input
-                ref={firstInputRef}
-                id="trip-source"
-                type="text"
-                value={formData.source}
-                onChange={(e) => handleFieldChange('source', e.target.value)}
-                disabled={isSubmitting || isNonDraftLocked}
-                maxLength={200}
-                placeholder="e.g., Ahmedabad Hub"
-                className={`w-full px-3.5 py-2 rounded-xl bg-slate-950/80 border text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 ${
-                  fieldErrors.source
-                    ? 'border-rose-500/60 focus:ring-rose-500/30'
-                    : 'border-slate-800 focus:ring-sky-500/30 focus:border-sky-500'
-                }`}
-              />
-              {fieldErrors.source && (
-                <p className="mt-1 text-[11px] text-rose-400">{fieldErrors.source}</p>
-              )}
-            </div>
+          {/* Responsive Split Layout: Planning Controls (left) + Interactive Map & Route Summary (right) */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="lg:col-span-7 space-y-5">
+              {/* Source & Destination Location Search */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <LocationSearch
+                  id="trip-source"
+                  label="Source Location"
+                  required
+                  value={formData.source}
+                  selectedLocation={sourceCoords}
+                  onChange={handleSourceTextChange}
+                  onSelectLocation={handleSelectSourceLocation}
+                  onClearSelection={handleClearSourceCoords}
+                  placeholder="e.g., Ahmedabad Hub"
+                  disabled={isSubmitting || isNonDraftLocked}
+                  error={fieldErrors.source}
+                  inputRef={firstInputRef}
+                />
 
-            <div>
-              <label htmlFor="trip-destination" className="block text-xs font-medium text-slate-300 mb-1.5">
-                Destination Location <span className="text-rose-400">*</span>
-              </label>
-              <input
-                id="trip-destination"
-                type="text"
-                value={formData.destination}
-                onChange={(e) => handleFieldChange('destination', e.target.value)}
-                disabled={isSubmitting || isNonDraftLocked}
-                maxLength={200}
-                placeholder="e.g., Mumbai Port"
-                className={`w-full px-3.5 py-2 rounded-xl bg-slate-950/80 border text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 ${
-                  fieldErrors.destination
-                    ? 'border-rose-500/60 focus:ring-rose-500/30'
-                    : 'border-slate-800 focus:ring-sky-500/30 focus:border-sky-500'
-                }`}
-              />
-              {fieldErrors.destination && (
-                <p className="mt-1 text-[11px] text-rose-400">{fieldErrors.destination}</p>
-              )}
-            </div>
-          </div>
+                <LocationSearch
+                  id="trip-destination"
+                  label="Destination Location"
+                  required
+                  value={formData.destination}
+                  selectedLocation={destinationCoords}
+                  onChange={handleDestinationTextChange}
+                  onSelectLocation={handleSelectDestinationLocation}
+                  onClearSelection={handleClearDestinationCoords}
+                  placeholder="e.g., Mumbai Port"
+                  disabled={isSubmitting || isNonDraftLocked}
+                  error={fieldErrors.destination}
+                />
+              </div>
 
-          {/* Cargo Weight & Planned Distance */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="trip-cargo-weight" className="block text-xs font-medium text-slate-300 mb-1.5">
-                Cargo Weight (kg) <span className="text-rose-400">*</span>
-              </label>
-              <input
-                id="trip-cargo-weight"
-                type="number"
-                min="0.01"
-                step="any"
-                value={formData.cargoWeight}
-                onChange={(e) => handleFieldChange('cargoWeight', e.target.value)}
-                disabled={isSubmitting || isNonDraftLocked}
-                placeholder="e.g., 1200"
-                className={`w-full px-3.5 py-2 rounded-xl bg-slate-950/80 border text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:ring-2 ${
-                  fieldErrors.cargoWeight
-                    ? 'border-rose-500/60 focus:ring-rose-500/30'
-                    : 'border-slate-800 focus:ring-sky-500/30 focus:border-sky-500'
-                }`}
-              />
-              {fieldErrors.cargoWeight && (
-                <p className="mt-1 text-[11px] text-rose-400">{fieldErrors.cargoWeight}</p>
-              )}
-            </div>
+              {/* Calculate Route Action Bar */}
+              <div className="rounded-xl bg-slate-950/60 border border-slate-800 p-3.5 space-y-2.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="text-[11px] text-slate-400">
+                    {sourceCoords && destinationCoords ? (
+                      <span>Both locations pinned. Calculate road distance and duration via OSRM.</span>
+                    ) : (
+                      <span>Find and select both locations to enable road routing, or enter distance manually below.</span>
+                    )}
+                  </div>
 
-            <div>
-              <label htmlFor="trip-planned-distance" className="block text-xs font-medium text-slate-300 mb-1.5">
-                Planned Distance (km) <span className="text-slate-500">(optional)</span>
-              </label>
-              <input
-                id="trip-planned-distance"
-                type="number"
-                min="0"
-                step="any"
-                value={formData.plannedDistance}
-                onChange={(e) => handleFieldChange('plannedDistance', e.target.value)}
-                disabled={isSubmitting || isNonDraftLocked}
-                placeholder="Leave blank if not yet planned"
-                className={`w-full px-3.5 py-2 rounded-xl bg-slate-950/80 border text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:ring-2 ${
-                  fieldErrors.plannedDistance
-                    ? 'border-rose-500/60 focus:ring-rose-500/30'
-                    : 'border-slate-800 focus:ring-sky-500/30 focus:border-sky-500'
-                }`}
-              />
-              {fieldErrors.plannedDistance && (
-                <p className="mt-1 text-[11px] text-rose-400">{fieldErrors.plannedDistance}</p>
-              )}
-            </div>
-          </div>
+                  <button
+                    type="button"
+                    onClick={handleCalculateRoute}
+                    disabled={!canCalculateRoute}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white shadow-sm shadow-sky-600/20 transition-colors disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
+                  >
+                    {routeLoading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Navigation className="w-3.5 h-3.5" />
+                    )}
+                    <span>{routeLoading ? 'Calculating...' : 'Calculate Route'}</span>
+                  </button>
+                </div>
+
+                {routeError && (
+                  <div
+                    role="alert"
+                    className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-[11px] text-rose-200"
+                  >
+                    <div className="flex items-start gap-1.5">
+                      <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
+                      <span>{routeError}</span>
+                    </div>
+                    {canCalculateRoute && (
+                      <button
+                        type="button"
+                        onClick={handleCalculateRoute}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-rose-500/20 hover:bg-rose-500/30 text-rose-100 shrink-0"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Retry</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Cargo Weight & Planned Distance */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="trip-cargo-weight" className="block text-xs font-medium text-slate-300 mb-1.5">
+                    Cargo Weight (kg) <span className="text-rose-400">*</span>
+                  </label>
+                  <input
+                    id="trip-cargo-weight"
+                    type="number"
+                    min="0.01"
+                    step="any"
+                    value={formData.cargoWeight}
+                    onChange={(e) => handleFieldChange('cargoWeight', e.target.value)}
+                    disabled={isSubmitting || isNonDraftLocked}
+                    placeholder="e.g., 1200"
+                    className={`w-full px-3.5 py-2 rounded-xl bg-slate-950/80 border text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:ring-2 ${
+                      fieldErrors.cargoWeight
+                        ? 'border-rose-500/60 focus:ring-rose-500/30'
+                        : 'border-slate-800 focus:ring-sky-500/30 focus:border-sky-500'
+                    }`}
+                  />
+                  {fieldErrors.cargoWeight && (
+                    <p className="mt-1 text-[11px] text-rose-400">{fieldErrors.cargoWeight}</p>
+                  )}
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label htmlFor="trip-planned-distance" className="block text-xs font-medium text-slate-300">
+                      Planned Distance (km) <span className="text-slate-500">(optional)</span>
+                    </label>
+                    {selectedRoute ? (
+                      <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-[10px] font-medium text-sky-300">
+                        OSRM Route
+                      </span>
+                    ) : formData.plannedDistance.trim() !== '' && Number(formData.plannedDistance) > 0 ? (
+                      <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[10px] font-medium text-amber-300">
+                        Manual Estimate
+                      </span>
+                    ) : null}
+                  </div>
+                  <input
+                    id="trip-planned-distance"
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={formData.plannedDistance}
+                    onChange={(e) => handleFieldChange('plannedDistance', e.target.value)}
+                    disabled={isSubmitting || isNonDraftLocked}
+                    placeholder="Calculated or manual km"
+                    className={`w-full px-3.5 py-2 rounded-xl bg-slate-950/80 border text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:ring-2 ${
+                      fieldErrors.plannedDistance
+                        ? 'border-rose-500/60 focus:ring-rose-500/30'
+                        : 'border-slate-800 focus:ring-sky-500/30 focus:border-sky-500'
+                    }`}
+                  />
+                  {fieldErrors.plannedDistance && (
+                    <p className="mt-1 text-[11px] text-rose-400">{fieldErrors.plannedDistance}</p>
+                  )}
+                </div>
+              </div>
 
           {/* Eligible Vehicle Selector */}
           <div className="rounded-xl bg-slate-950/50 border border-slate-800 p-4 space-y-3">
@@ -926,6 +1218,110 @@ export const TripForm = ({
             {fieldErrors.driver && (
               <p className="text-[11px] text-rose-400">{fieldErrors.driver}</p>
             )}
+          </div>
+            </div>
+
+            {/* Right Column: Interactive Map & Route Summary */}
+            <div className="lg:col-span-5 space-y-4">
+              <RouteMap
+                sourceLabel={formData.source || 'Source'}
+                destinationLabel={formData.destination || 'Destination'}
+                sourceCoordinates={sourceCoords}
+                destinationCoordinates={destinationCoords}
+                routes={routeOptions}
+                selectedRouteIndex={selectedRouteIndex}
+                onSelectRouteIndex={routeOptions.length > 1 ? handleSelectRouteOption : null}
+                heightClass="h-64 sm:h-72 lg:h-80"
+              />
+
+              {selectedRoute ? (
+                <div className="rounded-xl bg-slate-950/60 border border-slate-800 p-4 space-y-3 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      Calculated Route Summary
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-[10px] font-medium uppercase text-sky-300">
+                      {routeProvider || 'osrm'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="rounded-lg bg-slate-900/80 border border-slate-800 p-2.5">
+                      <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                        <RouteIcon className="w-3.5 h-3.5 text-sky-400" />
+                        <span>Road Distance</span>
+                      </div>
+                      <p className="text-sm font-semibold font-mono text-white mt-1">
+                        {selectedRoute.distanceKm.toLocaleString()} km
+                      </p>
+                    </div>
+
+                    <div className="rounded-lg bg-slate-900/80 border border-slate-800 p-2.5">
+                      <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                        <Clock className="w-3.5 h-3.5 text-sky-400" />
+                        <span>Est. Duration</span>
+                      </div>
+                      <p className="text-sm font-semibold text-white mt-1">
+                        {formatDurationMinutes(selectedRoute.durationMinutes)}
+                      </p>
+                    </div>
+                  </div>
+
+                  {routeOptions.length > 1 && (
+                    <div className="space-y-1.5 pt-1">
+                      <p className="text-[11px] font-medium text-slate-300">
+                        Available Routes ({routeOptions.length})
+                      </p>
+                      <div className="space-y-1.5">
+                        {routeOptions.map((option, idx) => {
+                          const isSelected = idx === selectedRouteIndex;
+                          return (
+                            <button
+                              key={`route-opt-${idx}-${option.distanceKm}`}
+                              type="button"
+                              onClick={() => handleSelectRouteOption(idx)}
+                              disabled={isSubmitting || isNonDraftLocked}
+                              className={`w-full text-left px-3 py-2 rounded-lg border text-[11px] flex items-center justify-between gap-2 transition-colors ${
+                                isSelected
+                                  ? 'bg-sky-500/15 border-sky-500/50 text-white'
+                                  : 'bg-slate-900/60 border-slate-800 text-slate-300 hover:bg-slate-900'
+                              }`}
+                            >
+                              <span className="font-medium">
+                                {idx === 0 ? 'Primary Route' : `Alternative ${idx}`}
+                              </span>
+                              <span className="font-mono text-slate-200">
+                                {option.distanceKm.toLocaleString()} km · {formatDurationMinutes(option.durationMinutes)}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex items-start gap-2 pt-1 text-[11px] text-slate-400 leading-relaxed">
+                    <Info className="w-3.5 h-3.5 text-slate-500 shrink-0 mt-0.5" />
+                    <span>
+                      Standard driving estimate only. Does not account for live traffic or commercial truck height, weight, or permit restrictions.
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-xl bg-slate-950/60 border border-slate-800 p-4 text-[11px] text-slate-400 leading-relaxed">
+                  {formData.plannedDistance.trim() !== '' && Number(formData.plannedDistance) > 0 ? (
+                    <p>
+                      <span className="font-semibold text-amber-300">Manual planning mode:</span>{' '}
+                      Distance ({Number(formData.plannedDistance).toLocaleString()} km) is entered manually without road route geometry or estimated duration.
+                    </p>
+                  ) : (
+                    <p>
+                      Pin source and destination locations and click <strong className="text-slate-200">Calculate Route</strong> to preview the road path, distance, and estimated driving duration.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Discard Changes Inline Prompt */}

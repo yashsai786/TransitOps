@@ -93,6 +93,12 @@ const buildTripMutationPayload = (data = {}) => {
   if (data.plannedDistance !== undefined && data.plannedDistance !== '') {
     payload.plannedDistance = Number(data.plannedDistance);
   }
+  if (data.sourceCoordinates !== undefined) {
+    payload.sourceCoordinates = data.sourceCoordinates;
+  }
+  if (data.destinationCoordinates !== undefined) {
+    payload.destinationCoordinates = data.destinationCoordinates;
+  }
 
   return payload;
 };

@@ -8,9 +8,12 @@ import {
   Route,
   Calendar,
   AlertCircle,
-  Loader2
+  Loader2,
+  Clock
 } from 'lucide-react';
 import { getTripById } from '../../services/tripService.js';
+import { formatDurationMinutes } from '../../services/routingService.js';
+import { RouteMap } from '../routing/RouteMap.jsx';
 import { StatusBadge } from '../StatusBadge.jsx';
 
 const formatDateTime = (value) => {
@@ -110,6 +113,29 @@ export const TripDetailsModal = ({ isOpen, initialTrip, onClose }) => {
     Number.isFinite(trip.plannedDistance) &&
     trip.plannedDistance > 0;
 
+  const hasEstimatedDuration =
+    typeof trip.estimatedDuration === 'number' &&
+    Number.isFinite(trip.estimatedDuration) &&
+    trip.estimatedDuration > 0;
+
+  const hasSavedGeometry =
+    trip.routeGeometry?.type === 'LineString' &&
+    Array.isArray(trip.routeGeometry.coordinates) &&
+    trip.routeGeometry.coordinates.length >= 2;
+
+  const hasSavedCoordinates = Boolean(
+    trip.sourceCoordinates?.coordinates?.length === 2 ||
+      trip.destinationCoordinates?.coordinates?.length === 2
+  );
+
+  const hasActualDistance =
+    typeof trip.actualDistance === 'number' && Number.isFinite(trip.actualDistance);
+
+  const distanceVariance =
+    hasPlannedDistance && hasActualDistance
+      ? Number((trip.actualDistance - trip.plannedDistance).toFixed(2))
+      : null;
+
   const hasCompletionMetrics =
     trip.status === 'Completed' ||
     (typeof trip.finalOdometer === 'number' && Number.isFinite(trip.finalOdometer)) ||
@@ -167,11 +193,18 @@ export const TripDetailsModal = ({ isOpen, initialTrip, onClose }) => {
             </div>
           )}
 
-          {/* Route Summary */}
+          {/* Route Summary & Saved Map */}
           <div className="rounded-xl bg-slate-950/60 border border-slate-800 p-4 space-y-3">
-            <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              <MapPin className="w-3.5 h-3.5 text-sky-400" />
-              <span>Route Information</span>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                <MapPin className="w-3.5 h-3.5 text-sky-400" />
+                <span>Route Information</span>
+              </div>
+              {trip.routingProvider && (
+                <span className="px-2 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-[10px] font-medium uppercase text-sky-300">
+                  {trip.routingProvider}
+                </span>
+              )}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
@@ -183,10 +216,28 @@ export const TripDetailsModal = ({ isOpen, initialTrip, onClose }) => {
                 <p className="text-slate-100 font-medium mt-0.5">{trip.destination}</p>
               </div>
             </div>
+
+            {hasSavedGeometry || hasSavedCoordinates ? (
+              <div className="pt-1">
+                <RouteMap
+                  sourceLabel={trip.source}
+                  destinationLabel={trip.destination}
+                  sourceCoordinates={trip.sourceCoordinates}
+                  destinationCoordinates={trip.destinationCoordinates}
+                  routes={hasSavedGeometry ? [{ geometry: trip.routeGeometry }] : []}
+                  selectedRouteIndex={0}
+                  heightClass="h-56 sm:h-64"
+                />
+              </div>
+            ) : (
+              <div className="rounded-lg bg-slate-900/60 border border-slate-800/80 px-3 py-2.5 text-[11px] text-slate-400">
+                Saved route map geometry is unavailable for this trip (created via manual planning or before route mapping was enabled).
+              </div>
+            )}
           </div>
 
           {/* Load & Distance Metrics */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="rounded-xl bg-slate-950/60 border border-slate-800 p-4">
               <div className="flex items-center gap-2 text-slate-400 text-[11px] font-medium">
                 <Package className="w-3.5 h-3.5 text-sky-400" />
@@ -208,6 +259,34 @@ export const TripDetailsModal = ({ isOpen, initialTrip, onClose }) => {
                 {hasPlannedDistance
                   ? `${trip.plannedDistance.toLocaleString()} km`
                   : 'Not planned'}
+              </p>
+              {distanceVariance !== null && (
+                <p className="text-[11px] font-mono text-slate-400 mt-1">
+                  Actual vs Planned:{' '}
+                  <span
+                    className={
+                      distanceVariance > 0
+                        ? 'text-amber-300'
+                        : distanceVariance < 0
+                          ? 'text-emerald-300'
+                          : 'text-slate-200'
+                    }
+                  >
+                    {distanceVariance > 0 ? `+${distanceVariance}` : distanceVariance} km
+                  </span>
+                </p>
+              )}
+            </div>
+
+            <div className="rounded-xl bg-slate-950/60 border border-slate-800 p-4">
+              <div className="flex items-center gap-2 text-slate-400 text-[11px] font-medium">
+                <Clock className="w-3.5 h-3.5 text-sky-400" />
+                <span>Estimated Duration</span>
+              </div>
+              <p className="text-sm font-semibold text-white mt-1.5">
+                {hasEstimatedDuration
+                  ? formatDurationMinutes(trip.estimatedDuration)
+                  : 'Not recorded'}
               </p>
             </div>
           </div>
