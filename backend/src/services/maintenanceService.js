@@ -1,5 +1,7 @@
+import mongoose from 'mongoose';
 import MaintenanceLog from '../models/MaintenanceLog.js';
 import Vehicle from '../models/Vehicle.js';
+import Trip from '../models/Trip.js';
 import { AppError } from '../utils/AppError.js';
 
 const VEHICLE_POPULATE_SELECT = 'registrationNumber model type status odometer';
@@ -233,4 +235,454 @@ export const deleteMaintenanceLog = async (id) => {
   }
 
   return deleted;
+};
+
+const isTransactionUnsupportedError = (error) => {
+  const message = String(error?.message || '');
+  return (
+    error?.code === 20 ||
+    error?.codeName === 'IllegalOperation' ||
+    message.includes('Transaction numbers are only allowed on a replica set')
+  );
+};
+
+const isTransactionConflictError = (error) => {
+  return (
+    error?.code === 112 ||
+    error?.codeName === 'WriteConflict' ||
+    Boolean(error?.hasErrorLabel?.('TransientTransactionError'))
+  );
+};
+
+const handleLifecycleTransactionError = (error, actionLabel) => {
+  if (error instanceof AppError) {
+    throw error;
+  }
+
+  if (error?.code === 11000) {
+    throw new AppError(
+      'Vehicle already has an active In Progress maintenance work order.',
+      409,
+      'ACTIVE_MAINTENANCE_EXISTS'
+    );
+  }
+
+  if (isTransactionUnsupportedError(error)) {
+    throw new AppError(
+      `Atomic maintenance ${actionLabel} requires a MongoDB deployment with transaction support (replica set or Atlas cluster).`,
+      500,
+      'TRANSACTION_NOT_SUPPORTED'
+    );
+  }
+
+  if (isTransactionConflictError(error)) {
+    throw new AppError(
+      `Maintenance ${actionLabel} conflicted with a concurrent update. Please retry.`,
+      409,
+      'MAINTENANCE_CONFLICT'
+    );
+  }
+
+  handlePersistenceError(error);
+};
+
+const verifySafeVehicleReleaseFromShop = async ({ vehicleId, excludeMaintenanceId, session }) => {
+  const [vehicle, dispatchedTrip, otherActiveMaintenance] = await Promise.all([
+    Vehicle.findById(vehicleId).session(session).lean(),
+    Trip.exists({ vehicle: vehicleId, status: 'Dispatched' }).session(session),
+    MaintenanceLog.exists({
+      vehicle: vehicleId,
+      status: 'In Progress',
+      _id: { $ne: excludeMaintenanceId }
+    }).session(session)
+  ]);
+
+  if (!vehicle) {
+    throw new AppError('Assigned vehicle not found.', 404, 'VEHICLE_NOT_FOUND');
+  }
+
+  if (vehicle.status === 'Retired') {
+    throw new AppError(
+      'Cannot release a Retired vehicle back to Available.',
+      409,
+      'VEHICLE_RETIRED'
+    );
+  }
+
+  if (vehicle.status !== 'In Shop') {
+    throw new AppError(
+      `Vehicle state is inconsistent: expected In Shop for active maintenance, but found "${vehicle.status}".`,
+      409,
+      'VEHICLE_STATE_INCONSISTENT'
+    );
+  }
+
+  if (dispatchedTrip) {
+    throw new AppError(
+      'Cannot release vehicle to Available because it has a conflicting Dispatched trip.',
+      409,
+      'ACTIVE_TRIP_EXISTS'
+    );
+  }
+
+  if (otherActiveMaintenance) {
+    throw new AppError(
+      'Cannot release vehicle to Available because another In Progress maintenance record exists.',
+      409,
+      'ACTIVE_MAINTENANCE_EXISTS'
+    );
+  }
+
+  return vehicle;
+};
+
+/**
+ * Atomically start a Scheduled maintenance record (Scheduled -> In Progress)
+ * and acquire the assigned vehicle (Available -> In Shop) inside a MongoDB transaction.
+ */
+export const startMaintenanceLog = async (id) => {
+  const session = await mongoose.startSession();
+
+  try {
+    session.startTransaction();
+
+    const maintenance = await MaintenanceLog.findById(id).session(session).lean();
+    if (!maintenance) {
+      throw new AppError('Maintenance record not found.', 404, 'MAINTENANCE_NOT_FOUND');
+    }
+
+    if (maintenance.status !== 'Scheduled') {
+      throw new AppError(
+        `Cannot start maintenance while status is "${maintenance.status}". Only Scheduled records can be started.`,
+        409,
+        'MAINTENANCE_NOT_STARTABLE'
+      );
+    }
+
+    const [vehicle, dispatchedTrip, otherActiveMaintenance] = await Promise.all([
+      Vehicle.findById(maintenance.vehicle).session(session).lean(),
+      Trip.exists({ vehicle: maintenance.vehicle, status: 'Dispatched' }).session(session),
+      MaintenanceLog.exists({
+        vehicle: maintenance.vehicle,
+        status: 'In Progress',
+        _id: { $ne: id }
+      }).session(session)
+    ]);
+
+    if (!vehicle) {
+      throw new AppError('Assigned vehicle not found.', 404, 'VEHICLE_NOT_FOUND');
+    }
+
+    if (vehicle.status === 'Retired') {
+      throw new AppError('Cannot start maintenance on a Retired vehicle.', 409, 'VEHICLE_RETIRED');
+    }
+
+    if (vehicle.status === 'On Trip' || dispatchedTrip) {
+      throw new AppError(
+        'Cannot start maintenance while the assigned vehicle is On Trip or assigned to a Dispatched trip.',
+        409,
+        'VEHICLE_ON_TRIP'
+      );
+    }
+
+    if (vehicle.status === 'In Shop' || otherActiveMaintenance) {
+      throw new AppError(
+        'Cannot start maintenance because the vehicle is already In Shop or has an active In Progress maintenance order.',
+        409,
+        'ACTIVE_MAINTENANCE_EXISTS'
+      );
+    }
+
+    if (vehicle.status !== 'Available') {
+      throw new AppError(
+        `Vehicle must be Available to start maintenance, but found "${vehicle.status}".`,
+        409,
+        'VEHICLE_NOT_AVAILABLE'
+      );
+    }
+
+    const acquiredVehicle = await Vehicle.findOneAndUpdate(
+      { _id: maintenance.vehicle, status: 'Available' },
+      { $set: { status: 'In Shop' } },
+      { new: true, runValidators: true, session }
+    ).lean();
+
+    if (!acquiredVehicle) {
+      throw new AppError(
+        'Assigned vehicle is no longer Available for maintenance.',
+        409,
+        'VEHICLE_CONFLICT'
+      );
+    }
+
+    const startedLog = await MaintenanceLog.findOneAndUpdate(
+      { _id: id, status: 'Scheduled' },
+      {
+        $set: {
+          status: 'In Progress',
+          startedAt: new Date()
+        }
+      },
+      { new: true, runValidators: true, session }
+    )
+      .populate('vehicle', VEHICLE_POPULATE_SELECT)
+      .lean();
+
+    if (!startedLog) {
+      throw new AppError(
+        'Maintenance record could not be started because its status changed concurrently.',
+        409,
+        'MAINTENANCE_NOT_STARTABLE'
+      );
+    }
+
+    await session.commitTransaction();
+    return startedLog;
+  } catch (error) {
+    if (session.inTransaction()) {
+      await session.abortTransaction();
+    }
+    handleLifecycleTransactionError(error, 'activation');
+  } finally {
+    await session.endSession();
+  }
+};
+
+/**
+ * Atomically complete an In Progress maintenance record (In Progress -> Completed)
+ * and safely release the vehicle (In Shop -> Available) inside a MongoDB transaction.
+ */
+export const completeMaintenanceLog = async (id, { cost, description }) => {
+  const session = await mongoose.startSession();
+
+  try {
+    session.startTransaction();
+
+    const maintenance = await MaintenanceLog.findById(id).session(session).lean();
+    if (!maintenance) {
+      throw new AppError('Maintenance record not found.', 404, 'MAINTENANCE_NOT_FOUND');
+    }
+
+    if (maintenance.status !== 'In Progress') {
+      throw new AppError(
+        `Cannot complete maintenance while status is "${maintenance.status}". Only In Progress records can be completed.`,
+        409,
+        'MAINTENANCE_NOT_COMPLETABLE'
+      );
+    }
+
+    await verifySafeVehicleReleaseFromShop({
+      vehicleId: maintenance.vehicle,
+      excludeMaintenanceId: id,
+      session
+    });
+
+    const completedLog = await MaintenanceLog.findOneAndUpdate(
+      { _id: id, status: 'In Progress' },
+      {
+        $set: {
+          status: 'Completed',
+          cost,
+          ...(description !== undefined ? { description } : {}),
+          completionDate: new Date()
+        }
+      },
+      { new: true, runValidators: true, session }
+    )
+      .populate('vehicle', VEHICLE_POPULATE_SELECT)
+      .lean();
+
+    if (!completedLog) {
+      throw new AppError(
+        'Maintenance record could not be completed because its status changed concurrently.',
+        409,
+        'MAINTENANCE_NOT_COMPLETABLE'
+      );
+    }
+
+    const releasedVehicle = await Vehicle.findOneAndUpdate(
+      { _id: maintenance.vehicle, status: 'In Shop' },
+      { $set: { status: 'Available' } },
+      { new: true, runValidators: true, session }
+    ).lean();
+
+    if (!releasedVehicle) {
+      throw new AppError(
+        'Assigned vehicle could not be released from In Shop concurrently.',
+        409,
+        'VEHICLE_STATE_INCONSISTENT'
+      );
+    }
+
+    await session.commitTransaction();
+    return {
+      ...completedLog,
+      vehicle: releasedVehicle
+        ? {
+            _id: releasedVehicle._id,
+            registrationNumber: releasedVehicle.registrationNumber,
+            model: releasedVehicle.model,
+            type: releasedVehicle.type,
+            status: releasedVehicle.status,
+            odometer: releasedVehicle.odometer
+          }
+        : completedLog.vehicle
+    };
+  } catch (error) {
+    if (session.inTransaction()) {
+      await session.abortTransaction();
+    }
+    handleLifecycleTransactionError(error, 'completion');
+  } finally {
+    await session.endSession();
+  }
+};
+
+/**
+ * Cancel a Scheduled or In Progress maintenance record.
+ * - Scheduled cancellation updates only the maintenance record (never touches vehicle status).
+ * - In Progress cancellation requires confirmSafeToReturn: true and executes atomically
+ *   inside a MongoDB transaction to release the vehicle (In Shop -> Available).
+ */
+export const cancelMaintenanceLog = async (
+  id,
+  { cancellationReason, cost, confirmSafeToReturn }
+) => {
+  const existing = await MaintenanceLog.findById(id).lean();
+  if (!existing) {
+    throw new AppError('Maintenance record not found.', 404, 'MAINTENANCE_NOT_FOUND');
+  }
+
+  if (existing.status === 'Completed' || existing.status === 'Cancelled') {
+    throw new AppError(
+      `Cannot cancel maintenance while status is "${existing.status}".`,
+      409,
+      'MAINTENANCE_NOT_CANCELLABLE'
+    );
+  }
+
+  if (existing.status === 'Scheduled') {
+    if (cost !== undefined || confirmSafeToReturn !== undefined) {
+      throw new AppError(
+        'Scheduled maintenance has not started and cannot record incurred cost or return-to-service confirmation on cancellation.',
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+
+    const cancelledScheduled = await MaintenanceLog.findOneAndUpdate(
+      { _id: id, status: 'Scheduled' },
+      {
+        $set: {
+          status: 'Cancelled',
+          cancellationReason,
+          cancelledAt: new Date()
+        }
+      },
+      { new: true, runValidators: true }
+    )
+      .populate('vehicle', VEHICLE_POPULATE_SELECT)
+      .lean();
+
+    if (!cancelledScheduled) {
+      throw new AppError(
+        'Maintenance record could not be cancelled because its status changed concurrently.',
+        409,
+        'MAINTENANCE_NOT_CANCELLABLE'
+      );
+    }
+
+    return cancelledScheduled;
+  }
+
+  // In Progress cancellation requires explicit safe-to-return confirmation
+  if (confirmSafeToReturn !== true) {
+    throw new AppError(
+      'Cannot cancel an active In Progress maintenance order without explicit confirmation (confirmSafeToReturn: true) that the vehicle is safe to return to service.',
+      409,
+      'SAFE_RETURN_CONFIRMATION_REQUIRED'
+    );
+  }
+
+  const session = await mongoose.startSession();
+
+  try {
+    session.startTransaction();
+
+    const maintenance = await MaintenanceLog.findById(id).session(session).lean();
+    if (!maintenance) {
+      throw new AppError('Maintenance record not found.', 404, 'MAINTENANCE_NOT_FOUND');
+    }
+
+    if (maintenance.status !== 'In Progress') {
+      throw new AppError(
+        `Cannot cancel maintenance while status is "${maintenance.status}".`,
+        409,
+        'MAINTENANCE_NOT_CANCELLABLE'
+      );
+    }
+
+    await verifySafeVehicleReleaseFromShop({
+      vehicleId: maintenance.vehicle,
+      excludeMaintenanceId: id,
+      session
+    });
+
+    const cancelledActive = await MaintenanceLog.findOneAndUpdate(
+      { _id: id, status: 'In Progress' },
+      {
+        $set: {
+          status: 'Cancelled',
+          cancellationReason,
+          cancelledAt: new Date(),
+          ...(cost !== undefined ? { cost } : {})
+        }
+      },
+      { new: true, runValidators: true, session }
+    )
+      .populate('vehicle', VEHICLE_POPULATE_SELECT)
+      .lean();
+
+    if (!cancelledActive) {
+      throw new AppError(
+        'Maintenance record could not be cancelled because its status changed concurrently.',
+        409,
+        'MAINTENANCE_NOT_CANCELLABLE'
+      );
+    }
+
+    const releasedVehicle = await Vehicle.findOneAndUpdate(
+      { _id: maintenance.vehicle, status: 'In Shop' },
+      { $set: { status: 'Available' } },
+      { new: true, runValidators: true, session }
+    ).lean();
+
+    if (!releasedVehicle) {
+      throw new AppError(
+        'Assigned vehicle could not be released from In Shop concurrently.',
+        409,
+        'VEHICLE_STATE_INCONSISTENT'
+      );
+    }
+
+    await session.commitTransaction();
+    return {
+      ...cancelledActive,
+      vehicle: {
+        _id: releasedVehicle._id,
+        registrationNumber: releasedVehicle.registrationNumber,
+        model: releasedVehicle.model,
+        type: releasedVehicle.type,
+        status: releasedVehicle.status,
+        odometer: releasedVehicle.odometer
+      }
+    };
+  } catch (error) {
+    if (session.inTransaction()) {
+      await session.abortTransaction();
+    }
+    handleLifecycleTransactionError(error, 'cancellation');
+  } finally {
+    await session.endSession();
+  }
 };

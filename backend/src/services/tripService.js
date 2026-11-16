@@ -1005,7 +1005,7 @@ export const validateVehicleEligibility = async (vehicleOrId, { cargoWeight } = 
   }
 
   if (activeMaintenance) {
-    reasons.push('Vehicle has active or scheduled maintenance.');
+    reasons.push('Vehicle has active in-progress maintenance.');
   }
 
   if (cargoWeight !== undefined && vehicle.maxLoadCapacity < cargoWeight) {

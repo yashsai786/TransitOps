@@ -5,7 +5,8 @@ import MaintenanceLog from '../models/MaintenanceLog.js';
 import { AppError } from '../utils/AppError.js';
 import { evaluateDriverEligibility } from '../utils/driverCompliance.js';
 
-export const ACTIVE_MAINTENANCE_STATUSES = ['Scheduled', 'In Progress'];
+// Only active In Progress maintenance blocks dispatch; Scheduled maintenance does not reserve vehicles
+export const ACTIVE_MAINTENANCE_STATUSES = ['In Progress'];
 
 /**
  * Validate cargo weight against a persisted vehicle's maximum load capacity (both in kg).
@@ -131,7 +132,7 @@ export const validateVehicleAssignment = async (
 
   if (activeMaintenance) {
     throw new AppError(
-      'Cannot assign vehicle because it has scheduled or in-progress maintenance.',
+      'Cannot assign vehicle because it has active in-progress maintenance.',
       409,
       'ACTIVE_MAINTENANCE_EXISTS'
     );

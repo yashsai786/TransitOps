@@ -41,8 +41,22 @@ const maintenanceLogSchema = new mongoose.Schema(
       required: [true, 'Service start date is required'],
       default: Date.now
     },
+    startedAt: {
+      type: Date,
+      default: null
+    },
     completionDate: {
       type: Date,
+      default: null
+    },
+    cancelledAt: {
+      type: Date,
+      default: null
+    },
+    cancellationReason: {
+      type: String,
+      trim: true,
+      maxlength: [500, 'Cancellation reason cannot exceed 500 characters'],
       default: null
     },
     status: {
@@ -63,6 +77,11 @@ const maintenanceLogSchema = new mongoose.Schema(
 // Indexes for vehicle maintenance history and active in-shop orders
 maintenanceLogSchema.index({ vehicle: 1, status: 1 });
 maintenanceLogSchema.index({ status: 1, startDate: -1 });
+// Prevent multiple concurrent In Progress maintenance orders for the same vehicle
+maintenanceLogSchema.index(
+  { vehicle: 1 },
+  { unique: true, partialFilterExpression: { status: 'In Progress' } }
+);
 
 const MaintenanceLog = mongoose.model('MaintenanceLog', maintenanceLogSchema);
 

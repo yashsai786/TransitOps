@@ -3,7 +3,10 @@ import {
   validateMaintenanceId,
   validateCreateMaintenancePayload,
   validateUpdateMaintenancePayload,
-  validateMaintenanceQueryParams
+  validateMaintenanceQueryParams,
+  validateStartMaintenancePayload,
+  validateCompleteMaintenancePayload,
+  validateCancelMaintenancePayload
 } from '../validators/maintenanceValidator.js';
 
 /**
@@ -86,6 +89,78 @@ export const updateMaintenanceLog = async (req, res, next) => {
     res.status(200).json({
       success: true,
       message: 'Maintenance record updated successfully.',
+      data: {
+        maintenanceLog
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * PATCH /api/maintenance/:id/start
+ * Atomically start Scheduled maintenance and mark vehicle In Shop.
+ */
+export const startMaintenanceLog = async (req, res, next) => {
+  try {
+    const maintenanceId = validateMaintenanceId(req.params.id);
+    validateStartMaintenancePayload(req.body);
+    const maintenanceLog = await maintenanceService.startMaintenanceLog(maintenanceId);
+
+    res.status(200).json({
+      success: true,
+      message: 'Maintenance started and vehicle marked In Shop.',
+      data: {
+        maintenanceLog
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * PATCH /api/maintenance/:id/complete
+ * Atomically complete In Progress maintenance and safely release vehicle to Available.
+ */
+export const completeMaintenanceLog = async (req, res, next) => {
+  try {
+    const maintenanceId = validateMaintenanceId(req.params.id);
+    const completionData = validateCompleteMaintenancePayload(req.body);
+    const maintenanceLog = await maintenanceService.completeMaintenanceLog(
+      maintenanceId,
+      completionData
+    );
+
+    res.status(200).json({
+      success: true,
+      message: 'Maintenance completed and vehicle released to Available.',
+      data: {
+        maintenanceLog
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * PATCH /api/maintenance/:id/cancel
+ * Cancel a Scheduled or In Progress maintenance record.
+ */
+export const cancelMaintenanceLog = async (req, res, next) => {
+  try {
+    const maintenanceId = validateMaintenanceId(req.params.id);
+    const cancelData = validateCancelMaintenancePayload(req.body);
+    const maintenanceLog = await maintenanceService.cancelMaintenanceLog(
+      maintenanceId,
+      cancelData
+    );
+
+    res.status(200).json({
+      success: true,
+      message: 'Maintenance record cancelled successfully.',
       data: {
         maintenanceLog
       }

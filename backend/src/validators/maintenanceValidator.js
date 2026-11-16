@@ -62,6 +62,11 @@ const UPDATE_ALLOWED_FIELDS = [
   'startDate'
 ];
 
+const COMPLETE_ALLOWED_FIELDS = ['cost', 'description'];
+const CANCEL_ALLOWED_FIELDS = ['cancellationReason', 'cost', 'confirmSafeToReturn'];
+const MAX_CANCELLATION_REASON_LENGTH = 500;
+const MIN_CANCELLATION_REASON_LENGTH = 3;
+
 const MAX_DESCRIPTION_LENGTH = 1000;
 const MAX_SEARCH_LENGTH = 100;
 const DEFAULT_PAGE = 1;
@@ -390,4 +395,116 @@ export const validateMaintenanceQueryParams = (query = {}) => {
     sortBy,
     sortOrder
   };
+};
+
+/**
+ * Validate payload for PATCH /api/maintenance/:id/start.
+ * Rejects arbitrary timestamps or status overrides.
+ */
+export const validateStartMaintenancePayload = (body = {}) => {
+  if (!isPlainObject(body)) {
+    throw new AppError('Request body must be a valid JSON object.', 400, 'VALIDATION_ERROR');
+  }
+
+  const keys = Object.keys(body);
+  if (keys.length > 0) {
+    throw new AppError(
+      `Unexpected field(s) provided: ${keys.join(', ')}.`,
+      400,
+      'INVALID_FIELDS'
+    );
+  }
+
+  return {};
+};
+
+/**
+ * Validate payload for PATCH /api/maintenance/:id/complete.
+ * Requires valid non-negative final maintenance cost; rejects arbitrary completionDate/status.
+ */
+export const validateCompleteMaintenancePayload = (body) => {
+  if (!isPlainObject(body)) {
+    throw new AppError('Request body must be a valid JSON object.', 400, 'VALIDATION_ERROR');
+  }
+
+  const unexpectedFields = Object.keys(body).filter(
+    (field) => !COMPLETE_ALLOWED_FIELDS.includes(field)
+  );
+  if (unexpectedFields.length > 0) {
+    throw new AppError(
+      `Unexpected or disallowed field(s) provided: ${unexpectedFields.join(', ')}.`,
+      400,
+      'INVALID_FIELDS'
+    );
+  }
+
+  const cost = validateCost(body.cost);
+  const result = { cost };
+
+  if (Object.prototype.hasOwnProperty.call(body, 'description') && body.description !== undefined) {
+    result.description = validateDescription(body.description);
+  }
+
+  return result;
+};
+
+/**
+ * Validate payload for PATCH /api/maintenance/:id/cancel.
+ * Requires a meaningful cancellation reason and supports optional incurred cost & safe-return confirmation.
+ */
+export const validateCancelMaintenancePayload = (body) => {
+  if (!isPlainObject(body)) {
+    throw new AppError('Request body must be a valid JSON object.', 400, 'VALIDATION_ERROR');
+  }
+
+  const unexpectedFields = Object.keys(body).filter(
+    (field) => !CANCEL_ALLOWED_FIELDS.includes(field)
+  );
+  if (unexpectedFields.length > 0) {
+    throw new AppError(
+      `Unexpected or disallowed field(s) provided: ${unexpectedFields.join(', ')}.`,
+      400,
+      'INVALID_FIELDS'
+    );
+  }
+
+  if (typeof body.cancellationReason !== 'string' || body.cancellationReason.trim().length === 0) {
+    throw new AppError('Cancellation reason is required.', 400, 'VALIDATION_ERROR');
+  }
+
+  const reason = body.cancellationReason.trim();
+  if (reason.length < MIN_CANCELLATION_REASON_LENGTH) {
+    throw new AppError(
+      `Cancellation reason must be at least ${MIN_CANCELLATION_REASON_LENGTH} characters.`,
+      400,
+      'VALIDATION_ERROR'
+    );
+  }
+
+  if (reason.length > MAX_CANCELLATION_REASON_LENGTH) {
+    throw new AppError(
+      `Cancellation reason cannot exceed ${MAX_CANCELLATION_REASON_LENGTH} characters.`,
+      400,
+      'VALIDATION_ERROR'
+    );
+  }
+
+  const result = { cancellationReason: reason };
+
+  if (Object.prototype.hasOwnProperty.call(body, 'cost') && body.cost !== undefined) {
+    result.cost = validateCost(body.cost);
+  }
+
+  if (Object.prototype.hasOwnProperty.call(body, 'confirmSafeToReturn') && body.confirmSafeToReturn !== undefined) {
+    if (typeof body.confirmSafeToReturn !== 'boolean') {
+      throw new AppError(
+        'confirmSafeToReturn must be a boolean value.',
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    result.confirmSafeToReturn = body.confirmSafeToReturn;
+  }
+
+  return result;
 };

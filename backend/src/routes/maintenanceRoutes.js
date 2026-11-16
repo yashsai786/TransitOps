@@ -4,7 +4,10 @@ import {
   getMaintenanceLogById,
   createMaintenanceLog,
   updateMaintenanceLog,
-  deleteMaintenanceLog
+  deleteMaintenanceLog,
+  startMaintenanceLog,
+  completeMaintenanceLog,
+  cancelMaintenanceLog
 } from '../controllers/maintenanceController.js';
 import { authenticateToken } from '../middleware/authMiddleware.js';
 import { requirePermission, requireAnyPermission } from '../middleware/rbacMiddleware.js';
@@ -37,6 +40,24 @@ router.put(
   '/:id',
   requirePermission(PERMISSIONS.MAINTENANCE_MANAGE),
   updateMaintenanceLog
+);
+
+router.patch(
+  '/:id/start',
+  requirePermission(PERMISSIONS.MAINTENANCE_MANAGE),
+  startMaintenanceLog
+);
+
+router.patch(
+  '/:id/complete',
+  requirePermission(PERMISSIONS.MAINTENANCE_MANAGE),
+  completeMaintenanceLog
+);
+
+router.patch(
+  '/:id/cancel',
+  requirePermission(PERMISSIONS.MAINTENANCE_MANAGE),
+  cancelMaintenanceLog
 );
 
 router.delete(
