@@ -5,6 +5,7 @@ import vehicleRoutes from './vehicleRoutes.js';
 import driverRoutes from './driverRoutes.js';
 import tripRoutes from './tripRoutes.js';
 import routingRoutes from './routingRoutes.js';
+import maintenanceRoutes from './maintenanceRoutes.js';
 
 const apiRouter = Router();
 
@@ -25,6 +26,9 @@ apiRouter.use('/trips', tripRoutes);
 
 // Location & Routing Services
 apiRouter.use('/routing', routingRoutes);
+
+// Maintenance & Service Logs
+apiRouter.use('/maintenance', maintenanceRoutes);
 
 // Base API route
 apiRouter.get('/', (req, res) => {
@@ -75,6 +79,13 @@ apiRouter.get('/', (req, res) => {
       routing: {
         geocode: 'GET /api/routing/geocode?q=<location>&limit=<1-10>',
         calculate: 'POST /api/routing/calculate'
+      },
+      maintenance: {
+        list: 'GET /api/maintenance',
+        getById: 'GET /api/maintenance/:id',
+        create: 'POST /api/maintenance',
+        update: 'PUT /api/maintenance/:id',
+        delete: 'DELETE /api/maintenance/:id'
       }
     }
   });
