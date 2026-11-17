@@ -62,9 +62,9 @@ export const NAV_ITEMS = [
     label: 'Maintenance',
     path: '/maintenance',
     icon: Wrench,
-    requiredPermissions: ['maintenance:read'],
+    anyPermissions: ['maintenance:read', 'maintenance:manage'],
     exactMatch: false,
-    implemented: false
+    implemented: true
   },
   {
     id: 'fuel',

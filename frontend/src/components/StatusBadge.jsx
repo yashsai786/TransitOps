@@ -11,11 +11,11 @@ export const StatusBadge = ({ status, text, size = 'sm' }) => {
       
       case 'on trip':
       case 'dispatched':
-      case 'in progress':
+      case 'scheduled':
         return 'bg-sky-500/10 text-sky-400 border-sky-500/25';
 
       case 'in shop':
-      case 'scheduled':
+      case 'in progress':
       case 'degraded':
       case 'pending':
         return 'bg-amber-500/10 text-amber-400 border-amber-500/25';
