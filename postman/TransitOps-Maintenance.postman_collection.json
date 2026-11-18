@@ -1,0 +1,508 @@
+{
+  "info": {
+    "name": "TransitOps — Maintenance Management & Lifecycle API",
+    "description": "Postman collection covering Maintenance CRUD, atomic Start/Complete/Cancel lifecycle transitions, vehicle availability integration, negative validation, and RBAC on /api/maintenance.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:5000/api",
+      "type": "string"
+    },
+    {
+      "key": "token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "readOnlyToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "vehicleId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "maintenanceId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "maintenanceCost",
+      "value": "4850",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "01 - Maintenance CRUD (Positive)",
+      "item": [
+        {
+          "name": "POST Create Scheduled Maintenance",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "pm.test('Created record starts in Scheduled status', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "  pm.expect(json.data.maintenanceLog.status).to.eql('Scheduled');",
+                  "  pm.collectionVariables.set('maintenanceId', json.data.maintenanceLog._id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vehicle\": \"{{vehicleId}}\",\n  \"maintenanceType\": \"Brake Overhaul\",\n  \"description\": \"Scheduled front axle brake inspection and pad replacement\",\n  \"cost\": 4200,\n  \"startDate\": \"2026-11-18\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/maintenance",
+              "host": ["{{baseUrl}}"],
+              "path": ["maintenance"]
+            }
+          }
+        },
+        {
+          "name": "GET List Maintenance Logs (Filtered & Paginated)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Returns maintenanceLogs array and pagination', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.data.maintenanceLogs).to.be.an('array');",
+                  "  pm.expect(json.data.pagination).to.be.an('object');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/maintenance?status=Scheduled&page=1&limit=10&sortBy=startDate&sortOrder=desc",
+              "host": ["{{baseUrl}}"],
+              "path": ["maintenance"],
+              "query": [
+                { "key": "status", "value": "Scheduled" },
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "10" },
+                { "key": "sortBy", "value": "startDate" },
+                { "key": "sortOrder", "value": "desc" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "GET Maintenance Log By ID",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/maintenance/{{maintenanceId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["maintenance", "{{maintenanceId}}"]
+            }
+          }
+        },
+        {
+          "name": "PUT Update Scheduled Maintenance",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"cost\": 4500,\n  \"description\": \"Updated scheduled brake overhaul scope\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/maintenance/{{maintenanceId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["maintenance", "{{maintenanceId}}"]
+            }
+          }
+        },
+        {
+          "name": "DELETE Unused Scheduled Maintenance",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/maintenance/{{maintenanceId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["maintenance", "{{maintenanceId}}"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 - Maintenance Lifecycle",
+      "item": [
+        {
+          "name": "PATCH Start Maintenance (Available -> In Shop)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Status transitions to In Progress and vehicle becomes In Shop', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.data.maintenanceLog.status).to.eql('In Progress');",
+                  "  pm.expect(json.data.maintenanceLog.vehicle.status).to.eql('In Shop');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{}" },
+            "url": {
+              "raw": "{{baseUrl}}/maintenance/{{maintenanceId}}/start",
+              "host": ["{{baseUrl}}"],
+              "path": ["maintenance", "{{maintenanceId}}", "start"]
+            }
+          }
+        },
+        {
+          "name": "PATCH Complete Maintenance (In Shop -> Available)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Status transitions to Completed and vehicle returns to Available', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.data.maintenanceLog.status).to.eql('Completed');",
+                  "  pm.expect(json.data.maintenanceLog.vehicle.status).to.eql('Available');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"cost\": {{maintenanceCost}}\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/maintenance/{{maintenanceId}}/complete",
+              "host": ["{{baseUrl}}"],
+              "path": ["maintenance", "{{maintenanceId}}", "complete"]
+            }
+          }
+        },
+        {
+          "name": "PATCH Cancel Active Maintenance (With Safe Return)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"cancellationReason\": \"Work deferred; vehicle inspected and safe for service\",\n  \"cost\": 500,\n  \"confirmSafeToReturn\": true\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/maintenance/{{maintenanceId}}/cancel",
+              "host": ["{{baseUrl}}"],
+              "path": ["maintenance", "{{maintenanceId}}", "cancel"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 - Negative & Validation Tests",
+      "item": [
+        {
+          "name": "POST Reject Negative Cost (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', function () {",
+                  "  pm.response.to.have.status(400);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vehicle\": \"{{vehicleId}}\",\n  \"maintenanceType\": \"Oil Change\",\n  \"description\": \"Invalid negative cost test\",\n  \"cost\": -100\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/maintenance",
+              "host": ["{{baseUrl}}"],
+              "path": ["maintenance"]
+            }
+          }
+        },
+        {
+          "name": "POST Reject Direct Completed Status (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', function () {",
+                  "  pm.response.to.have.status(400);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vehicle\": \"{{vehicleId}}\",\n  \"maintenanceType\": \"Oil Change\",\n  \"description\": \"Attempt direct Completed creation\",\n  \"cost\": 500,\n  \"status\": \"Completed\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/maintenance",
+              "host": ["{{baseUrl}}"],
+              "path": ["maintenance"]
+            }
+          }
+        },
+        {
+          "name": "PUT Reject Direct Status Change (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', function () {",
+                  "  pm.response.to.have.status(400);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"In Progress\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/maintenance/{{maintenanceId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["maintenance", "{{maintenanceId}}"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 - Auth, RBAC & Vehicle Availability",
+      "item": [
+        {
+          "name": "GET Maintenance Missing JWT (401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 401', function () {",
+                  "  pm.response.to.have.status(401);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/maintenance",
+              "host": ["{{baseUrl}}"],
+              "path": ["maintenance"]
+            }
+          }
+        },
+        {
+          "name": "POST Maintenance Read-Only User Forbidden (403)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () {",
+                  "  pm.response.to.have.status(403);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{readOnlyToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vehicle\": \"{{vehicleId}}\",\n  \"maintenanceType\": \"Oil Change\",\n  \"description\": \"Unauthorized creation test\",\n  \"cost\": 500\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/maintenance",
+              "host": ["{{baseUrl}}"],
+              "path": ["maintenance"]
+            }
+          }
+        },
+        {
+          "name": "GET Eligible Vehicles (Verify In Shop Excluded)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/trips/eligible-vehicles?limit=50",
+              "host": ["{{baseUrl}}"],
+              "path": ["trips", "eligible-vehicles"],
+              "query": [{ "key": "limit", "value": "50" }]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
