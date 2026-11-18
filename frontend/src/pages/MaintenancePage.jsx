@@ -10,12 +10,27 @@ import {
   ChevronRight,
   ArrowUpDown,
   X,
-  Eye
+  Eye,
+  Plus,
+  Pencil,
+  Play,
+  CheckCircle2,
+  Ban,
+  Trash2
 } from 'lucide-react';
-import { getMaintenanceLogs } from '../services/maintenanceService.js';
+import {
+  getMaintenanceLogs,
+  deleteMaintenanceLog,
+  startMaintenance
+} from '../services/maintenanceService.js';
 import { getVehicles } from '../services/vehicleService.js';
 import { StatusBadge } from '../components/StatusBadge.jsx';
+import { PermissionGuard } from '../components/PermissionGuard.jsx';
+import { ConfirmDialog } from '../components/ConfirmDialog.jsx';
 import { MaintenanceDetailsModal } from '../components/maintenance/MaintenanceDetailsModal.jsx';
+import { MaintenanceForm } from '../components/maintenance/MaintenanceForm.jsx';
+import { CompleteMaintenanceForm } from '../components/maintenance/CompleteMaintenanceForm.jsx';
+import { CancelMaintenanceDialog } from '../components/maintenance/CancelMaintenanceDialog.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 
 const MAINTENANCE_STATUSES = [
@@ -81,8 +96,9 @@ const getCostTag = (status) => {
 };
 
 export const MaintenancePage = () => {
-  const { hasAnyPermission } = useAuth();
+  const { hasPermission, hasAnyPermission } = useAuth();
   const canReadVehicles = hasAnyPermission(['vehicles:read', 'vehicles:manage']);
+  const canManageMaintenance = hasPermission('maintenance:manage');
 
   const [maintenanceLogs, setMaintenanceLogs] = useState([]);
   const [vehicleOptions, setVehicleOptions] = useState([]);
@@ -108,7 +124,24 @@ export const MaintenancePage = () => {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [successMessage, setSuccessMessage] = useState(null);
   const [selectedLog, setSelectedLog] = useState(null);
+
+  const [isFormOpen, setIsFormOpen] = useState(false);
+  const [editingLog, setEditingLog] = useState(null);
+
+  const [startTarget, setStartTarget] = useState(null);
+  const [startLoading, setStartLoading] = useState(false);
+  const [startError, setStartError] = useState(null);
+
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleteLoading, setDeleteLoading] = useState(false);
+  const [deleteError, setDeleteError] = useState(null);
+
+  const [completeTarget, setCompleteTarget] = useState(null);
+  const [cancelTarget, setCancelTarget] = useState(null);
+
+  const [vehicleRefreshNonce, setVehicleRefreshNonce] = useState(0);
 
   const requestSequenceRef = useRef(0);
   const abortControllerRef = useRef(null);
@@ -143,7 +176,7 @@ export const MaintenancePage = () => {
       });
 
     return () => controller.abort();
-  }, [canReadVehicles]);
+  }, [canReadVehicles, vehicleRefreshNonce]);
 
   const fetchMaintenanceLogs = useCallback(async () => {
     if (abortControllerRef.current) {
@@ -257,6 +290,106 @@ export const MaintenancePage = () => {
     fetchMaintenanceLogs();
   };
 
+  const refreshMaintenanceAndVehicles = () => {
+    fetchMaintenanceLogs();
+    setVehicleRefreshNonce((n) => n + 1);
+  };
+
+  const handleOpenCreateForm = () => {
+    if (!canManageMaintenance) {
+      return;
+    }
+    setEditingLog(null);
+    setIsFormOpen(true);
+  };
+
+  const handleOpenEditForm = (log) => {
+    if (!canManageMaintenance || log?.status !== 'Scheduled') {
+      return;
+    }
+    setEditingLog(log);
+    setIsFormOpen(true);
+  };
+
+  const handleFormSuccess = (result) => {
+    const isCreating = !editingLog;
+    setIsFormOpen(false);
+    setEditingLog(null);
+    setSuccessMessage(
+      result?.message ||
+        (isCreating
+          ? 'Scheduled maintenance record created successfully.'
+          : 'Maintenance record updated successfully.')
+    );
+    if (isCreating && page !== 1) {
+      setPage(1);
+    } else {
+      fetchMaintenanceLogs();
+    }
+  };
+
+  const handleConfirmStart = async () => {
+    if (!startTarget || startLoading) {
+      return;
+    }
+    setStartLoading(true);
+    setStartError(null);
+    try {
+      const result = await startMaintenance(startTarget._id);
+      setStartTarget(null);
+      setSuccessMessage(
+        result?.message || 'Maintenance started and vehicle marked In Shop.'
+      );
+      refreshMaintenanceAndVehicles();
+    } catch (err) {
+      setStartError(err?.message || 'Unable to start maintenance work order.');
+      if (err?.status === 409 || err?.status === 404) {
+        refreshMaintenanceAndVehicles();
+      }
+    } finally {
+      setStartLoading(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || deleteLoading) {
+      return;
+    }
+    setDeleteLoading(true);
+    setDeleteError(null);
+    try {
+      const result = await deleteMaintenanceLog(deleteTarget._id);
+      setDeleteTarget(null);
+      setSuccessMessage(
+        result?.message || 'Maintenance record deleted successfully.'
+      );
+      fetchMaintenanceLogs();
+    } catch (err) {
+      setDeleteError(err?.message || 'Unable to delete maintenance record.');
+      if (err?.status === 409 || err?.status === 404) {
+        fetchMaintenanceLogs();
+      }
+    } finally {
+      setDeleteLoading(false);
+    }
+  };
+
+  const handleCompleteSuccess = (result) => {
+    setCompleteTarget(null);
+    setSuccessMessage(
+      result?.message || 'Maintenance completed and vehicle released to Available.'
+    );
+    refreshMaintenanceAndVehicles();
+  };
+
+  const handleCancelSuccess = (result) => {
+    setCancelTarget(null);
+    setSuccessMessage(
+      result?.message || 'Maintenance record cancelled successfully.'
+    );
+    refreshMaintenanceAndVehicles();
+  };
+
   const isUnauthorized = error?.status === 403;
 
   return (
@@ -287,8 +420,39 @@ export const MaintenancePage = () => {
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-sky-400' : ''}`} />
             <span>Refresh</span>
           </button>
+
+          <PermissionGuard permission="maintenance:manage">
+            <button
+              type="button"
+              onClick={handleOpenCreateForm}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white shadow-md shadow-sky-600/20 transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Create Work Order</span>
+            </button>
+          </PermissionGuard>
         </div>
       </div>
+
+      {successMessage && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 text-xs"
+        >
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>{successMessage}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSuccessMessage(null)}
+            aria-label="Dismiss notification"
+            className="text-emerald-300 hover:text-white"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Search, Filters & Sorting */}
       <section
@@ -548,7 +712,7 @@ export const MaintenancePage = () => {
                     <th scope="col" className="px-5 py-3.5">Completed</th>
                     <th scope="col" className="px-5 py-3.5 text-right">Cost</th>
                     <th scope="col" className="px-5 py-3.5">Work Order Status</th>
-                    <th scope="col" className="px-5 py-3.5 text-right">Details</th>
+                    <th scope="col" className="px-5 py-3.5 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/70 text-xs">
@@ -599,15 +763,90 @@ export const MaintenancePage = () => {
                         <StatusBadge status={log.status} text={log.status} />
                       </td>
                       <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedLog(log)}
-                          aria-label={`View maintenance details ${formatReference(log._id)}`}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          <span>View</span>
-                        </button>
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedLog(log)}
+                            aria-label={`View maintenance details ${formatReference(log._id)}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>View</span>
+                          </button>
+
+                          {canManageMaintenance && log.status === 'Scheduled' && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEditForm(log)}
+                                aria-label={`Edit work order ${formatReference(log._id)}`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors"
+                              >
+                                <Pencil className="w-3 h-3" />
+                                <span>Edit</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setStartError(null);
+                                  setStartTarget(log);
+                                }}
+                                aria-label={`Start maintenance ${formatReference(log._id)}`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 transition-colors"
+                              >
+                                <Play className="w-3 h-3" />
+                                <span>Start</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => setCancelTarget(log)}
+                                aria-label={`Cancel maintenance ${formatReference(log._id)}`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 transition-colors"
+                              >
+                                <Ban className="w-3 h-3" />
+                                <span>Cancel</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDeleteError(null);
+                                  setDeleteTarget(log);
+                                }}
+                                aria-label={`Delete work order ${formatReference(log._id)}`}
+                                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 border border-slate-700 transition-colors"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </>
+                          )}
+
+                          {canManageMaintenance && log.status === 'In Progress' && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setCompleteTarget(log)}
+                                aria-label={`Complete maintenance ${formatReference(log._id)}`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 transition-colors"
+                              >
+                                <CheckCircle2 className="w-3 h-3" />
+                                <span>Complete</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => setCancelTarget(log)}
+                                aria-label={`Cancel active maintenance ${formatReference(log._id)}`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 transition-colors"
+                              >
+                                <Ban className="w-3 h-3" />
+                                <span>Cancel</span>
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -656,15 +895,79 @@ export const MaintenancePage = () => {
                     </div>
                   </div>
 
-                  <div className="flex justify-end pt-1">
+                  <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1">
                     <button
                       type="button"
                       onClick={() => setSelectedLog(log)}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700"
                     >
                       <Eye className="w-3.5 h-3.5" />
-                      <span>View Details</span>
+                      <span>View</span>
                     </button>
+
+                    {canManageMaintenance && log.status === 'Scheduled' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditForm(log)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStartError(null);
+                            setStartTarget(log);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30"
+                        >
+                          <Play className="w-3 h-3" />
+                          <span>Start</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCancelTarget(log)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30"
+                        >
+                          <Ban className="w-3 h-3" />
+                          <span>Cancel</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeleteError(null);
+                            setDeleteTarget(log);
+                          }}
+                          aria-label={`Delete work order ${formatReference(log._id)}`}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 border border-slate-700"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </>
+                    )}
+
+                    {canManageMaintenance && log.status === 'In Progress' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setCompleteTarget(log)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30"
+                        >
+                          <CheckCircle2 className="w-3 h-3" />
+                          <span>Complete</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCancelTarget(log)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30"
+                        >
+                          <Ban className="w-3 h-3" />
+                          <span>Cancel</span>
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               ))}
@@ -708,6 +1011,87 @@ export const MaintenancePage = () => {
         isOpen={Boolean(selectedLog)}
         initialLog={selectedLog}
         onClose={() => setSelectedLog(null)}
+      />
+
+      {/* Create / Edit Scheduled Work Order Modal */}
+      <MaintenanceForm
+        isOpen={isFormOpen}
+        initialLog={editingLog}
+        onClose={() => {
+          setIsFormOpen(false);
+          setEditingLog(null);
+        }}
+        onSuccess={handleFormSuccess}
+      />
+
+      {/* Start Maintenance Confirmation Dialog */}
+      <ConfirmDialog
+        isOpen={Boolean(startTarget)}
+        title="Start Maintenance Work Order"
+        description={
+          startTarget
+            ? `Start "${startTarget.maintenanceType}" for ${
+                startTarget.vehicle?.registrationNumber || 'assigned vehicle'
+              } (Scheduled: ${formatDate(startTarget.startDate)}, Current vehicle status: ${
+                startTarget.vehicle?.status || 'Unknown'
+              })?`
+            : ''
+        }
+        warningNote="Starting maintenance will mark the vehicle In Shop and prevent trip dispatch until maintenance is completed or safely cancelled."
+        confirmLabel="Start Maintenance"
+        confirmVariant="warning"
+        isLoading={startLoading}
+        error={startError}
+        onConfirm={handleConfirmStart}
+        onClose={() => {
+          if (!startLoading) {
+            setStartTarget(null);
+            setStartError(null);
+          }
+        }}
+      />
+
+      {/* Complete In-Progress Maintenance Modal */}
+      <CompleteMaintenanceForm
+        isOpen={Boolean(completeTarget)}
+        maintenanceLog={completeTarget}
+        onClose={() => setCompleteTarget(null)}
+        onSuccess={handleCompleteSuccess}
+        onConflictRefresh={refreshMaintenanceAndVehicles}
+      />
+
+      {/* Cancel Maintenance Dialog */}
+      <CancelMaintenanceDialog
+        isOpen={Boolean(cancelTarget)}
+        maintenanceLog={cancelTarget}
+        onClose={() => setCancelTarget(null)}
+        onSuccess={handleCancelSuccess}
+        onConflictRefresh={refreshMaintenanceAndVehicles}
+      />
+
+      {/* Delete Unused Scheduled Work Order Confirmation */}
+      <ConfirmDialog
+        isOpen={Boolean(deleteTarget)}
+        title="Delete Scheduled Work Order"
+        description={
+          deleteTarget
+            ? `Permanently delete the Scheduled "${deleteTarget.maintenanceType}" work order for ${
+                deleteTarget.vehicle?.registrationNumber || 'this vehicle'
+              }?`
+            : ''
+        }
+        warningNote="Permanent deletion cannot be undone. Only unused Scheduled records can be deleted."
+        confirmLabel="Delete Work Order"
+        confirmVariant="danger"
+        isLoading={deleteLoading}
+        error={deleteError}
+        onConfirm={handleConfirmDelete}
+        onClose={() => {
+          if (!deleteLoading) {
+            setDeleteTarget(null);
+            setDeleteError(null);
+          }
+        }}
       />
     </div>
   );
