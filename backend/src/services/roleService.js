@@ -39,6 +39,19 @@ export const initializeRoles = async () => {
           permissions: def.permissions
         });
         logger.info(`RBAC: Initialized predefined role [${def.name}]`);
+      } else {
+        const existingSet = new Set(existing.permissions || []);
+        const missingPermissions = def.permissions.filter((perm) => !existingSet.has(perm));
+
+        if (missingPermissions.length > 0) {
+          await Role.updateOne(
+            { _id: existing._id },
+            { $addToSet: { permissions: { $each: missingPermissions } } }
+          );
+          logger.info(
+            `RBAC: Added missing permission(s) [${missingPermissions.join(', ')}] to role [${def.name}]`
+          );
+        }
       }
     }
 

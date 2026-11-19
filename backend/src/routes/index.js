@@ -6,6 +6,7 @@ import driverRoutes from './driverRoutes.js';
 import tripRoutes from './tripRoutes.js';
 import routingRoutes from './routingRoutes.js';
 import maintenanceRoutes from './maintenanceRoutes.js';
+import fuelRoutes from './fuelRoutes.js';
 
 const apiRouter = Router();
 
@@ -29,6 +30,9 @@ apiRouter.use('/routing', routingRoutes);
 
 // Maintenance & Service Logs
 apiRouter.use('/maintenance', maintenanceRoutes);
+
+// Fuel Purchase Logs
+apiRouter.use('/fuel', fuelRoutes);
 
 // Base API route
 apiRouter.get('/', (req, res) => {
@@ -89,6 +93,13 @@ apiRouter.get('/', (req, res) => {
         complete: 'PATCH /api/maintenance/:id/complete',
         cancel: 'PATCH /api/maintenance/:id/cancel',
         delete: 'DELETE /api/maintenance/:id'
+      },
+      fuel: {
+        list: 'GET /api/fuel',
+        getById: 'GET /api/fuel/:id',
+        create: 'POST /api/fuel',
+        update: 'PUT /api/fuel/:id',
+        delete: 'DELETE /api/fuel/:id'
       }
     }
   });

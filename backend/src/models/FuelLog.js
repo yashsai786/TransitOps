@@ -26,6 +26,12 @@ const fuelLogSchema = new mongoose.Schema(
       type: Date,
       required: [true, 'Refueling date is required'],
       default: Date.now
+    },
+    idempotencyKey: {
+      type: String,
+      trim: true,
+      maxlength: [128, 'Idempotency key cannot exceed 128 characters'],
+      default: undefined
     }
   },
   {
@@ -36,6 +42,7 @@ const fuelLogSchema = new mongoose.Schema(
 // Indexes for vehicle fuel history and reporting aggregations
 fuelLogSchema.index({ vehicle: 1, date: -1 });
 fuelLogSchema.index({ trip: 1 });
+fuelLogSchema.index({ idempotencyKey: 1 }, { unique: true, sparse: true });
 
 const FuelLog = mongoose.model('FuelLog', fuelLogSchema);
 
