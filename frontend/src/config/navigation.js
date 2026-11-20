@@ -71,9 +71,9 @@ export const NAV_ITEMS = [
     label: 'Fuel',
     path: '/fuel',
     icon: Fuel,
-    anyPermissions: ['fuel:read', 'finance:read'],
+    anyPermissions: ['fuel:read', 'fuel:manage', 'finance:read'],
     exactMatch: false,
-    implemented: false
+    implemented: true
   },
   {
     id: 'expenses',
