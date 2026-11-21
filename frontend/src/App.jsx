@@ -11,6 +11,7 @@ import { DriversPage } from './pages/DriversPage.jsx';
 import { DispatchesPage } from './pages/DispatchesPage.jsx';
 import { MaintenancePage } from './pages/MaintenancePage.jsx';
 import { FuelPage } from './pages/FuelPage.jsx';
+import { ExpensesPage } from './pages/ExpensesPage.jsx';
 import { LoginPage } from './pages/LoginPage.jsx';
 import { RegisterPage } from './pages/RegisterPage.jsx';
 import { AccessDeniedPage } from './pages/AccessDeniedPage.jsx';
@@ -93,6 +94,16 @@ function App() {
                   <PermissionRoute anyPermissions={['fuel:read', 'fuel:manage', 'finance:read']}>
                     <MainLayout>
                       <FuelPage />
+                    </MainLayout>
+                  </PermissionRoute>
+                }
+              />
+              <Route
+                path="/expenses"
+                element={
+                  <PermissionRoute anyPermissions={['expenses:read', 'expenses:manage', 'finance:read']}>
+                    <MainLayout>
+                      <ExpensesPage />
                     </MainLayout>
                   </PermissionRoute>
                 }

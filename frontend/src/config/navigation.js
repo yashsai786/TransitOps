@@ -80,9 +80,9 @@ export const NAV_ITEMS = [
     label: 'Expenses',
     path: '/expenses',
     icon: Receipt,
-    anyPermissions: ['expenses:read', 'finance:read'],
+    anyPermissions: ['expenses:read', 'expenses:manage', 'finance:read'],
     exactMatch: false,
-    implemented: false
+    implemented: true
   },
   {
     id: 'analytics',
