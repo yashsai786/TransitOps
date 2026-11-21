@@ -7,6 +7,7 @@ import tripRoutes from './tripRoutes.js';
 import routingRoutes from './routingRoutes.js';
 import maintenanceRoutes from './maintenanceRoutes.js';
 import fuelRoutes from './fuelRoutes.js';
+import expenseRoutes from './expenseRoutes.js';
 
 const apiRouter = Router();
 
@@ -33,6 +34,9 @@ apiRouter.use('/maintenance', maintenanceRoutes);
 
 // Fuel Purchase Logs
 apiRouter.use('/fuel', fuelRoutes);
+
+// Operational Expenses
+apiRouter.use('/expenses', expenseRoutes);
 
 // Base API route
 apiRouter.get('/', (req, res) => {
@@ -100,6 +104,13 @@ apiRouter.get('/', (req, res) => {
         create: 'POST /api/fuel',
         update: 'PUT /api/fuel/:id',
         delete: 'DELETE /api/fuel/:id'
+      },
+      expenses: {
+        list: 'GET /api/expenses',
+        getById: 'GET /api/expenses/:id',
+        create: 'POST /api/expenses',
+        update: 'PUT /api/expenses/:id',
+        delete: 'DELETE /api/expenses/:id'
       }
     }
   });

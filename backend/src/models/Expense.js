@@ -35,6 +35,19 @@ const expenseSchema = new mongoose.Schema(
       type: Date,
       required: [true, 'Expense date is required'],
       default: Date.now
+    },
+    sourceType: {
+      type: String,
+      enum: {
+        values: ['Manual', 'Maintenance'],
+        message: '{VALUE} is not a valid expense source type'
+      },
+      default: null
+    },
+    sourceId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'MaintenanceLog',
+      default: null
     }
   },
   {
@@ -46,6 +59,17 @@ const expenseSchema = new mongoose.Schema(
 expenseSchema.index({ vehicle: 1, date: -1 });
 expenseSchema.index({ category: 1 });
 expenseSchema.index({ trip: 1 });
+expenseSchema.index({ sourceType: 1 });
+expenseSchema.index(
+  { sourceType: 1, sourceId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      sourceType: 'Maintenance',
+      sourceId: { $type: 'objectId' }
+    }
+  }
+);
 
 const Expense = mongoose.model('Expense', expenseSchema);
 
