@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import MaintenanceLog from '../models/MaintenanceLog.js';
 import Vehicle from '../models/Vehicle.js';
 import Trip from '../models/Trip.js';
+import Expense from '../models/Expense.js';
 import { AppError } from '../utils/AppError.js';
 
 const VEHICLE_POPULATE_SELECT = 'registrationNumber model type status odometer';
@@ -260,6 +261,13 @@ const handleLifecycleTransactionError = (error, actionLabel) => {
   }
 
   if (error?.code === 11000) {
+    if (error?.keyPattern?.sourceId || error?.keyPattern?.sourceType) {
+      throw new AppError(
+        'A maintenance expense already exists for this work order.',
+        409,
+        'DUPLICATE_MAINTENANCE_EXPENSE'
+      );
+    }
     throw new AppError(
       'Vehicle already has an active In Progress maintenance work order.',
       409,
@@ -334,6 +342,65 @@ const verifySafeVehicleReleaseFromShop = async ({ vehicleId, excludeMaintenanceI
   }
 
   return vehicle;
+};
+
+/**
+ * Synchronize finalized positive maintenance expenditure into Expense inside the active transaction.
+ * Zero-cost maintenance (amount === 0) intentionally creates no Expense record.
+ */
+const synchronizeMaintenanceExpense = async ({
+  maintenanceLog,
+  actualCost,
+  recognitionDate,
+  session
+}) => {
+  const roundedAmount = Math.round(actualCost * 100) / 100;
+  if (!Number.isFinite(roundedAmount) || roundedAmount <= 0) {
+    return null;
+  }
+
+  const vehicleId = maintenanceLog.vehicle?._id || maintenanceLog.vehicle;
+  const existingExpense = await Expense.findOne({
+    sourceType: 'Maintenance',
+    sourceId: maintenanceLog._id
+  })
+    .session(session)
+    .lean();
+
+  if (existingExpense) {
+    if (
+      existingExpense.amount !== roundedAmount ||
+      String(existingExpense.vehicle) !== String(vehicleId)
+    ) {
+      throw new AppError(
+        'A conflicting maintenance expense already exists for this work order.',
+        409,
+        'MAINTENANCE_EXPENSE_CONFLICT'
+      );
+    }
+    return existingExpense;
+  }
+
+  const rawDescription = `${maintenanceLog.maintenanceType}: ${maintenanceLog.description}`.trim();
+  const expenseDescription = rawDescription.slice(0, 500);
+
+  const [createdExpense] = await Expense.create(
+    [
+      {
+        vehicle: vehicleId,
+        trip: null,
+        category: 'Maintenance',
+        amount: roundedAmount,
+        description: expenseDescription,
+        date: recognitionDate,
+        sourceType: 'Maintenance',
+        sourceId: maintenanceLog._id
+      }
+    ],
+    { session }
+  );
+
+  return createdExpense.toObject();
 };
 
 /**
@@ -477,6 +544,7 @@ export const completeMaintenanceLog = async (id, { cost, description }) => {
       session
     });
 
+    const completionTimestamp = new Date();
     const completedLog = await MaintenanceLog.findOneAndUpdate(
       { _id: id, status: 'In Progress' },
       {
@@ -484,7 +552,7 @@ export const completeMaintenanceLog = async (id, { cost, description }) => {
           status: 'Completed',
           cost,
           ...(description !== undefined ? { description } : {}),
-          completionDate: new Date()
+          completionDate: completionTimestamp
         }
       },
       { new: true, runValidators: true, session }
@@ -514,6 +582,13 @@ export const completeMaintenanceLog = async (id, { cost, description }) => {
       );
     }
 
+    const synchronizedExpense = await synchronizeMaintenanceExpense({
+      maintenanceLog: completedLog,
+      actualCost: cost,
+      recognitionDate: completionTimestamp,
+      session
+    });
+
     await session.commitTransaction();
     return {
       ...completedLog,
@@ -526,7 +601,8 @@ export const completeMaintenanceLog = async (id, { cost, description }) => {
             status: releasedVehicle.status,
             odometer: releasedVehicle.odometer
           }
-        : completedLog.vehicle
+        : completedLog.vehicle,
+      synchronizedExpense
     };
   } catch (error) {
     if (session.inTransaction()) {
@@ -628,13 +704,14 @@ export const cancelMaintenanceLog = async (
       session
     });
 
+    const cancellationTimestamp = new Date();
     const cancelledActive = await MaintenanceLog.findOneAndUpdate(
       { _id: id, status: 'In Progress' },
       {
         $set: {
           status: 'Cancelled',
           cancellationReason,
-          cancelledAt: new Date(),
+          cancelledAt: cancellationTimestamp,
           ...(cost !== undefined ? { cost } : {})
         }
       },
@@ -665,6 +742,17 @@ export const cancelMaintenanceLog = async (
       );
     }
 
+    // Only recognize an expense when an explicit positive actual incurred cost was recorded
+    const synchronizedExpense =
+      cost !== undefined
+        ? await synchronizeMaintenanceExpense({
+            maintenanceLog: cancelledActive,
+            actualCost: cost,
+            recognitionDate: cancellationTimestamp,
+            session
+          })
+        : null;
+
     await session.commitTransaction();
     return {
       ...cancelledActive,
@@ -675,7 +763,8 @@ export const cancelMaintenanceLog = async (
         type: releasedVehicle.type,
         status: releasedVehicle.status,
         odometer: releasedVehicle.odometer
-      }
+      },
+      synchronizedExpense
     };
   } catch (error) {
     if (session.inTransaction()) {

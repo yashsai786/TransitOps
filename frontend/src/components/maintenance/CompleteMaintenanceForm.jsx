@@ -289,7 +289,7 @@ export const CompleteMaintenanceForm = ({
           <div className="flex items-start gap-2 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-[11px] text-emerald-200">
             <Info className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
             <span>
-              Completing this work order will release the vehicle from <strong>In Shop</strong> back to <strong>Available</strong> only if no conflicting active trips or other in-progress maintenance records exist.
+              Completing this work order will release the vehicle from <strong>In Shop</strong> back to <strong>Available</strong> when safe. If the final cost is greater than 0, a linked read-only Maintenance expense will be automatically recorded in Operational Expenses (0 cost skips expense creation).
             </span>
           </div>
 

@@ -169,6 +169,8 @@ export const completeMaintenance = async (id, data = {}) => {
 
   return {
     maintenanceLog: response.data?.data?.maintenanceLog || null,
+    expenseRecorded: Boolean(response.data?.data?.expenseRecorded),
+    synchronizedExpenseId: response.data?.data?.synchronizedExpenseId || null,
     message: response.data?.message || 'Maintenance completed and vehicle released to Available.'
   };
 };
@@ -192,6 +194,8 @@ export const cancelMaintenance = async (id, data = {}) => {
 
   return {
     maintenanceLog: response.data?.data?.maintenanceLog || null,
+    expenseRecorded: Boolean(response.data?.data?.expenseRecorded),
+    synchronizedExpenseId: response.data?.data?.synchronizedExpenseId || null,
     message: response.data?.message || 'Maintenance record cancelled successfully.'
   };
 };

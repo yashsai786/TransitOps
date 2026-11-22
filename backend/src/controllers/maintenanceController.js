@@ -128,16 +128,22 @@ export const completeMaintenanceLog = async (req, res, next) => {
   try {
     const maintenanceId = validateMaintenanceId(req.params.id);
     const completionData = validateCompleteMaintenancePayload(req.body);
-    const maintenanceLog = await maintenanceService.completeMaintenanceLog(
+    const result = await maintenanceService.completeMaintenanceLog(
       maintenanceId,
       completionData
     );
+    const { synchronizedExpense = null, ...maintenanceLog } = result;
+    const expenseRecorded = Boolean(synchronizedExpense);
 
     res.status(200).json({
       success: true,
-      message: 'Maintenance completed and vehicle released to Available.',
+      message: expenseRecorded
+        ? 'Maintenance completed, vehicle released to Available, and maintenance expense recorded.'
+        : 'Zero-cost maintenance completed and vehicle released to Available (no expense created).',
       data: {
-        maintenanceLog
+        maintenanceLog,
+        expenseRecorded,
+        synchronizedExpenseId: synchronizedExpense?._id || null
       }
     });
   } catch (error) {
@@ -153,16 +159,22 @@ export const cancelMaintenanceLog = async (req, res, next) => {
   try {
     const maintenanceId = validateMaintenanceId(req.params.id);
     const cancelData = validateCancelMaintenancePayload(req.body);
-    const maintenanceLog = await maintenanceService.cancelMaintenanceLog(
+    const result = await maintenanceService.cancelMaintenanceLog(
       maintenanceId,
       cancelData
     );
+    const { synchronizedExpense = null, ...maintenanceLog } = result;
+    const expenseRecorded = Boolean(synchronizedExpense);
 
     res.status(200).json({
       success: true,
-      message: 'Maintenance record cancelled successfully.',
+      message: expenseRecorded
+        ? 'Maintenance record cancelled and incurred maintenance expense recorded.'
+        : 'Maintenance record cancelled successfully.',
       data: {
-        maintenanceLog
+        maintenanceLog,
+        expenseRecorded,
+        synchronizedExpenseId: synchronizedExpense?._id || null
       }
     });
   } catch (error) {
