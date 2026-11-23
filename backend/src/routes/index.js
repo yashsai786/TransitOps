@@ -8,6 +8,7 @@ import routingRoutes from './routingRoutes.js';
 import maintenanceRoutes from './maintenanceRoutes.js';
 import fuelRoutes from './fuelRoutes.js';
 import expenseRoutes from './expenseRoutes.js';
+import dashboardRoutes from './dashboardRoutes.js';
 
 const apiRouter = Router();
 
@@ -37,6 +38,9 @@ apiRouter.use('/fuel', fuelRoutes);
 
 // Operational Expenses
 apiRouter.use('/expenses', expenseRoutes);
+
+// Operational Dashboard KPIs
+apiRouter.use('/dashboard', dashboardRoutes);
 
 // Base API route
 apiRouter.get('/', (req, res) => {
@@ -111,6 +115,9 @@ apiRouter.get('/', (req, res) => {
         create: 'POST /api/expenses',
         update: 'PUT /api/expenses/:id',
         delete: 'DELETE /api/expenses/:id'
+      },
+      dashboard: {
+        overview: 'GET /api/dashboard/overview'
       }
     }
   });
