@@ -1,5 +1,9 @@
 import { Router } from 'express';
-import { getDashboardOverview } from '../controllers/dashboardController.js';
+import {
+  getDashboardOverview,
+  getDashboardActivity,
+  getDashboardAlerts
+} from '../controllers/dashboardController.js';
 import { authenticateToken } from '../middleware/authMiddleware.js';
 import { requirePermission } from '../middleware/rbacMiddleware.js';
 import { PERMISSIONS } from '../config/roles.js';
@@ -11,5 +15,7 @@ router.use(authenticateToken);
 router.use(requirePermission(PERMISSIONS.DASHBOARD_READ));
 
 router.get('/overview', getDashboardOverview);
+router.get('/activity', getDashboardActivity);
+router.get('/alerts', getDashboardAlerts);
 
 export default router;

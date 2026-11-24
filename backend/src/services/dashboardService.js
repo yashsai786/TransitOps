@@ -2,7 +2,10 @@ import Vehicle from '../models/Vehicle.js';
 import Driver from '../models/Driver.js';
 import Trip from '../models/Trip.js';
 import MaintenanceLog from '../models/MaintenanceLog.js';
+import FuelLog from '../models/FuelLog.js';
+import Expense from '../models/Expense.js';
 import { PERMISSIONS } from '../config/roles.js';
+import { AppError } from '../utils/AppError.js';
 import { ACTIVE_MAINTENANCE_STATUSES } from './tripValidationService.js';
 import {
   COMPLIANCE_STATUSES,
@@ -302,6 +305,532 @@ export const getDashboardOverview = async (userPermissions = []) => {
       utilization: canReadVehicles,
       availability: canReadVehicles
     },
+    generatedAt: referenceDate.toISOString()
+  };
+};
+
+const parseBoundedLimit = (rawLimit, defaultLimit, maxLimit) => {
+  if (rawLimit === undefined || rawLimit === null || String(rawLimit).trim() === '') {
+    return defaultLimit;
+  }
+  const str = String(rawLimit).trim();
+  if (!/^\d+$/.test(str)) {
+    throw new AppError('limit must be a positive integer.', 400, 'VALIDATION_ERROR');
+  }
+  const parsed = Number.parseInt(str, 10);
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > maxLimit) {
+    throw new AppError(
+      `limit must be an integer between 1 and ${maxLimit}.`,
+      400,
+      'VALIDATION_ERROR'
+    );
+  }
+  return parsed;
+};
+
+/**
+ * Derive recent operational activity from reliable stored record timestamps across authorized modules.
+ * Does not fabricate historical timestamps or claim to be a complete audit trail.
+ */
+export const getDashboardActivity = async (userPermissions = [], rawLimit) => {
+  const limit = parseBoundedLimit(rawLimit, 10, 50);
+  const permSet = new Set(Array.isArray(userPermissions) ? userPermissions : []);
+
+  const canReadVehicles = hasAny(permSet, [PERMISSIONS.VEHICLES_READ, PERMISSIONS.VEHICLES_MANAGE]);
+  const canReadDrivers = hasAny(permSet, [
+    PERMISSIONS.DRIVERS_READ,
+    PERMISSIONS.DRIVERS_MANAGE,
+    PERMISSIONS.DRIVERS_SAFETY_READ,
+    PERMISSIONS.DRIVERS_COMPLIANCE_READ
+  ]);
+  const canReadTrips = hasAny(permSet, [PERMISSIONS.TRIPS_READ, PERMISSIONS.TRIPS_MANAGE]);
+  const canReadMaintenance = hasAny(permSet, [
+    PERMISSIONS.MAINTENANCE_READ,
+    PERMISSIONS.MAINTENANCE_MANAGE
+  ]);
+  const canReadFuel = hasAny(permSet, [
+    PERMISSIONS.FUEL_READ,
+    PERMISSIONS.FUEL_MANAGE,
+    PERMISSIONS.FINANCE_READ
+  ]);
+  const canReadExpenses = hasAny(permSet, [
+    PERMISSIONS.EXPENSES_READ,
+    PERMISSIONS.EXPENSES_MANAGE,
+    PERMISSIONS.FINANCE_READ
+  ]);
+
+  const [vehicles, drivers, trips, maintenanceLogs, fuelLogs, expenses] = await Promise.all([
+    canReadVehicles
+      ? Vehicle.find({})
+          .select('registrationNumber model type status createdAt')
+          .sort({ createdAt: -1 })
+          .limit(limit)
+          .lean()
+      : Promise.resolve([]),
+    canReadDrivers
+      ? Driver.find({})
+          .select('name licenseCategory status createdAt')
+          .sort({ createdAt: -1 })
+          .limit(limit)
+          .lean()
+      : Promise.resolve([]),
+    canReadTrips
+      ? Trip.find({})
+          .select('source destination status createdAt dispatchedAt completedAt cancelledAt')
+          .sort({ updatedAt: -1, createdAt: -1 })
+          .limit(limit * 2)
+          .lean()
+      : Promise.resolve([]),
+    canReadMaintenance
+      ? MaintenanceLog.find({})
+          .populate('vehicle', 'registrationNumber')
+          .select('vehicle maintenanceType status cost createdAt startedAt completionDate cancelledAt')
+          .sort({ updatedAt: -1, createdAt: -1 })
+          .limit(limit * 2)
+          .lean()
+      : Promise.resolve([]),
+    canReadFuel
+      ? FuelLog.find({})
+          .populate('vehicle', 'registrationNumber')
+          .select('vehicle liters cost createdAt')
+          .sort({ createdAt: -1 })
+          .limit(limit)
+          .lean()
+      : Promise.resolve([]),
+    canReadExpenses
+      ? Expense.find({})
+          .populate('vehicle', 'registrationNumber')
+          .select('vehicle category amount sourceType createdAt')
+          .sort({ createdAt: -1 })
+          .limit(limit)
+          .lean()
+      : Promise.resolve([])
+  ]);
+
+  const events = [];
+
+  for (const v of vehicles) {
+    if (v.createdAt) {
+      events.push({
+        id: `vehicle-reg-${v._id}`,
+        type: 'vehicle_registered',
+        title: 'Vehicle Registered',
+        description: `${v.registrationNumber} (${v.model} · ${v.type}) added to fleet.`,
+        timestamp: new Date(v.createdAt).toISOString(),
+        entityType: 'vehicle',
+        entityId: String(v._id),
+        status: v.status
+      });
+    }
+  }
+
+  for (const d of drivers) {
+    if (d.createdAt) {
+      events.push({
+        id: `driver-reg-${d._id}`,
+        type: 'driver_registered',
+        title: 'Driver Registered',
+        description: `${d.name} (${d.licenseCategory}) onboarded.`,
+        timestamp: new Date(d.createdAt).toISOString(),
+        entityType: 'driver',
+        entityId: String(d._id),
+        status: d.status
+      });
+    }
+  }
+
+  for (const t of trips) {
+    const routeLabel = `${t.source} → ${t.destination}`;
+    if (t.createdAt) {
+      events.push({
+        id: `trip-created-${t._id}`,
+        type: 'trip_created',
+        title: 'Trip Planned',
+        description: `${routeLabel}`,
+        timestamp: new Date(t.createdAt).toISOString(),
+        entityType: 'trip',
+        entityId: String(t._id),
+        status: 'Draft'
+      });
+    }
+    if (t.dispatchedAt) {
+      events.push({
+        id: `trip-dispatched-${t._id}`,
+        type: 'trip_dispatched',
+        title: 'Trip Dispatched',
+        description: `${routeLabel}`,
+        timestamp: new Date(t.dispatchedAt).toISOString(),
+        entityType: 'trip',
+        entityId: String(t._id),
+        status: 'Dispatched'
+      });
+    }
+    if (t.completedAt) {
+      events.push({
+        id: `trip-completed-${t._id}`,
+        type: 'trip_completed',
+        title: 'Trip Completed',
+        description: `${routeLabel}`,
+        timestamp: new Date(t.completedAt).toISOString(),
+        entityType: 'trip',
+        entityId: String(t._id),
+        status: 'Completed'
+      });
+    }
+    if (t.cancelledAt) {
+      events.push({
+        id: `trip-cancelled-${t._id}`,
+        type: 'trip_cancelled',
+        title: 'Trip Cancelled',
+        description: `${routeLabel}`,
+        timestamp: new Date(t.cancelledAt).toISOString(),
+        entityType: 'trip',
+        entityId: String(t._id),
+        status: 'Cancelled'
+      });
+    }
+  }
+
+  for (const m of maintenanceLogs) {
+    const reg = m.vehicle?.registrationNumber || 'Vehicle';
+    if (m.createdAt) {
+      events.push({
+        id: `maint-scheduled-${m._id}`,
+        type: 'maintenance_scheduled',
+        title: 'Maintenance Scheduled',
+        description: `${m.maintenanceType} for ${reg}`,
+        timestamp: new Date(m.createdAt).toISOString(),
+        entityType: 'maintenance',
+        entityId: String(m._id),
+        status: 'Scheduled'
+      });
+    }
+    if (m.startedAt) {
+      events.push({
+        id: `maint-started-${m._id}`,
+        type: 'maintenance_started',
+        title: 'Maintenance Started',
+        description: `${m.maintenanceType} for ${reg} (Vehicle In Shop)`,
+        timestamp: new Date(m.startedAt).toISOString(),
+        entityType: 'maintenance',
+        entityId: String(m._id),
+        status: 'In Progress'
+      });
+    }
+    if (m.completionDate) {
+      events.push({
+        id: `maint-completed-${m._id}`,
+        type: 'maintenance_completed',
+        title: 'Maintenance Completed',
+        description: `${m.maintenanceType} for ${reg}`,
+        timestamp: new Date(m.completionDate).toISOString(),
+        entityType: 'maintenance',
+        entityId: String(m._id),
+        status: 'Completed'
+      });
+    }
+    if (m.cancelledAt) {
+      events.push({
+        id: `maint-cancelled-${m._id}`,
+        type: 'maintenance_cancelled',
+        title: 'Maintenance Cancelled',
+        description: `${m.maintenanceType} for ${reg}`,
+        timestamp: new Date(m.cancelledAt).toISOString(),
+        entityType: 'maintenance',
+        entityId: String(m._id),
+        status: 'Cancelled'
+      });
+    }
+  }
+
+  for (const f of fuelLogs) {
+    const reg = f.vehicle?.registrationNumber || 'Vehicle';
+    if (f.createdAt) {
+      events.push({
+        id: `fuel-recorded-${f._id}`,
+        type: 'fuel_recorded',
+        title: 'Fuel Purchase Recorded',
+        description: `${f.liters} L (₹${Number(f.cost).toLocaleString('en-IN')}) for ${reg}`,
+        timestamp: new Date(f.createdAt).toISOString(),
+        entityType: 'fuel',
+        entityId: String(f._id),
+        status: null
+      });
+    }
+  }
+
+  for (const e of expenses) {
+    const reg = e.vehicle?.registrationNumber || 'Vehicle';
+    if (e.createdAt) {
+      events.push({
+        id: `expense-recorded-${e._id}`,
+        type: 'expense_recorded',
+        title: 'Operational Expense Recorded',
+        description: `${e.category} (₹${Number(e.amount).toLocaleString('en-IN')}) for ${reg}`,
+        timestamp: new Date(e.createdAt).toISOString(),
+        entityType: 'expense',
+        entityId: String(e._id),
+        status: e.sourceType || null
+      });
+    }
+  }
+
+  events.sort((a, b) => {
+    const diff = new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime();
+    if (diff !== 0) {
+      return diff;
+    }
+    return a.id.localeCompare(b.id);
+  });
+
+  const activities = events.slice(0, limit);
+
+  return {
+    activities,
+    count: activities.length,
+    limit,
+    generatedAt: new Date().toISOString()
+  };
+};
+
+const SEVERITY_PRIORITY = {
+  Critical: 0,
+  Warning: 1,
+  Information: 2
+};
+
+/**
+ * Generate actionable operational alerts from persisted compliance, maintenance, and resource states,
+ * filtered strictly by caller RBAC permissions.
+ */
+export const getDashboardAlerts = async (userPermissions = [], rawLimit) => {
+  const limit = parseBoundedLimit(rawLimit, 20, 50);
+  const permSet = new Set(Array.isArray(userPermissions) ? userPermissions : []);
+  const referenceDate = new Date();
+  const todayStart = getStartOfTodayInAppTimezone(referenceDate);
+
+  const canReadVehicles = hasAny(permSet, [PERMISSIONS.VEHICLES_READ, PERMISSIONS.VEHICLES_MANAGE]);
+  const canReadDrivers = hasAny(permSet, [
+    PERMISSIONS.DRIVERS_READ,
+    PERMISSIONS.DRIVERS_MANAGE,
+    PERMISSIONS.DRIVERS_SAFETY_READ,
+    PERMISSIONS.DRIVERS_COMPLIANCE_READ
+  ]);
+  const canViewDriverCompliance = hasAny(permSet, [
+    PERMISSIONS.DRIVERS_MANAGE,
+    PERMISSIONS.DRIVERS_SAFETY_READ,
+    PERMISSIONS.DRIVERS_COMPLIANCE_READ
+  ]);
+  const canReadTrips = hasAny(permSet, [PERMISSIONS.TRIPS_READ, PERMISSIONS.TRIPS_MANAGE]);
+  const canReadMaintenance = hasAny(permSet, [
+    PERMISSIONS.MAINTENANCE_READ,
+    PERMISSIONS.MAINTENANCE_MANAGE
+  ]);
+
+  const [
+    expiredDrivers,
+    expiringDrivers,
+    overdueMaintenance,
+    draftTripCount,
+    dispatchedTrips,
+    activeMaintenanceOrders,
+    availableVehicles,
+    onTripVehicles,
+    onTripDrivers
+  ] = await Promise.all([
+    canViewDriverCompliance
+      ? Driver.find(buildComplianceDateFilter(COMPLIANCE_STATUSES.EXPIRED, referenceDate))
+          .select('name licenseCategory licenseExpiryDate status')
+          .limit(limit)
+          .lean()
+      : Promise.resolve([]),
+    canViewDriverCompliance
+      ? Driver.find(buildComplianceDateFilter(COMPLIANCE_STATUSES.EXPIRING_SOON, referenceDate))
+          .select('name licenseCategory licenseExpiryDate status')
+          .limit(limit)
+          .lean()
+      : Promise.resolve([]),
+    canReadMaintenance
+      ? MaintenanceLog.find({ status: 'Scheduled', startDate: { $lt: todayStart } })
+          .populate('vehicle', 'registrationNumber')
+          .select('vehicle maintenanceType startDate')
+          .sort({ startDate: 1 })
+          .limit(limit)
+          .lean()
+      : Promise.resolve([]),
+    canReadTrips ? Trip.countDocuments({ status: 'Draft' }) : Promise.resolve(0),
+    canReadVehicles || canReadDrivers
+      ? Trip.find({ status: 'Dispatched' }).select('vehicle driver').lean()
+      : Promise.resolve([]),
+    canReadVehicles
+      ? MaintenanceLog.find({ status: { $in: ACTIVE_MAINTENANCE_STATUSES } })
+          .select('vehicle')
+          .lean()
+      : Promise.resolve([]),
+    canReadVehicles
+      ? Vehicle.find({ status: 'Available' }).select('registrationNumber').lean()
+      : Promise.resolve([]),
+    canReadVehicles
+      ? Vehicle.find({ status: 'On Trip' }).select('registrationNumber').lean()
+      : Promise.resolve([]),
+    canReadDrivers
+      ? Driver.find({ status: 'On Trip' }).select('name').lean()
+      : Promise.resolve([])
+  ]);
+
+  const alerts = [];
+
+  for (const d of expiredDrivers) {
+    alerts.push({
+      id: `alert-driver-expired-${d._id}`,
+      type: 'driver_license_expired',
+      severity: 'Critical',
+      title: 'Expired Driver Licence',
+      description: `${d.name} (${d.licenseCategory}) holds an expired licence.`,
+      entityType: 'driver',
+      entityId: String(d._id),
+      relevantDate: d.licenseExpiryDate ? new Date(d.licenseExpiryDate).toISOString() : null,
+      suggestedAction: { label: 'Review Drivers', path: '/drivers' }
+    });
+  }
+
+  for (const d of expiringDrivers) {
+    alerts.push({
+      id: `alert-driver-expiring-${d._id}`,
+      type: 'driver_license_expiring',
+      severity: 'Warning',
+      title: 'Licence Expiring Soon',
+      description: `${d.name} (${d.licenseCategory}) licence expires within ${getLicenseWarningDays()} days.`,
+      entityType: 'driver',
+      entityId: String(d._id),
+      relevantDate: d.licenseExpiryDate ? new Date(d.licenseExpiryDate).toISOString() : null,
+      suggestedAction: { label: 'Review Drivers', path: '/drivers' }
+    });
+  }
+
+  for (const m of overdueMaintenance) {
+    const reg = m.vehicle?.registrationNumber || 'Vehicle';
+    alerts.push({
+      id: `alert-maint-overdue-${m._id}`,
+      type: 'maintenance_overdue_scheduled',
+      severity: 'Warning',
+      title: 'Overdue Scheduled Maintenance',
+      description: `${m.maintenanceType} for ${reg} passed its scheduled start date.`,
+      entityType: 'maintenance',
+      entityId: String(m._id),
+      relevantDate: m.startDate ? new Date(m.startDate).toISOString() : null,
+      suggestedAction: { label: 'Open Maintenance', path: '/maintenance' }
+    });
+  }
+
+  // Operational Consistency Checks
+  const dispatchedVehicleSet = new Set(dispatchedTrips.map((t) => String(t.vehicle)));
+  const dispatchedDriverSet = new Set(dispatchedTrips.map((t) => String(t.driver)));
+  const activeMaintVehicleSet = new Set(activeMaintenanceOrders.map((m) => String(m.vehicle)));
+
+  if (canReadVehicles) {
+    for (const v of availableVehicles) {
+      const vid = String(v._id);
+      if (activeMaintVehicleSet.has(vid)) {
+        alerts.push({
+          id: `alert-cons-avail-maint-${vid}`,
+          type: 'vehicle_maintenance_inconsistency',
+          severity: 'Critical',
+          title: 'Vehicle Status Conflict (Maintenance)',
+          description: `${v.registrationNumber} is marked Available while an In Progress maintenance order exists.`,
+          entityType: 'vehicle',
+          entityId: vid,
+          relevantDate: null,
+          suggestedAction: { label: 'Inspect Fleet', path: '/vehicles' }
+        });
+      }
+      if (dispatchedVehicleSet.has(vid)) {
+        alerts.push({
+          id: `alert-cons-avail-trip-${vid}`,
+          type: 'vehicle_dispatch_inconsistency',
+          severity: 'Critical',
+          title: 'Vehicle Status Conflict (Dispatch)',
+          description: `${v.registrationNumber} is marked Available while assigned to a Dispatched trip.`,
+          entityType: 'vehicle',
+          entityId: vid,
+          relevantDate: null,
+          suggestedAction: { label: 'Inspect Fleet', path: '/vehicles' }
+        });
+      }
+    }
+
+    for (const v of onTripVehicles) {
+      const vid = String(v._id);
+      if (!dispatchedVehicleSet.has(vid)) {
+        alerts.push({
+          id: `alert-cons-orphan-veh-${vid}`,
+          type: 'vehicle_orphan_on_trip',
+          severity: 'Warning',
+          title: 'Vehicle On Trip Without Active Dispatch',
+          description: `${v.registrationNumber} is marked On Trip with no matching Dispatched trip.`,
+          entityType: 'vehicle',
+          entityId: vid,
+          relevantDate: null,
+          suggestedAction: { label: 'Inspect Fleet', path: '/vehicles' }
+        });
+      }
+    }
+  }
+
+  if (canReadDrivers) {
+    for (const d of onTripDrivers) {
+      const did = String(d._id);
+      if (!dispatchedDriverSet.has(did)) {
+        alerts.push({
+          id: `alert-cons-orphan-drv-${did}`,
+          type: 'driver_orphan_on_trip',
+          severity: 'Warning',
+          title: 'Driver On Trip Without Active Dispatch',
+          description: `${d.name} is marked On Trip with no matching Dispatched trip.`,
+          entityType: 'driver',
+          entityId: did,
+          relevantDate: null,
+          suggestedAction: { label: 'Review Drivers', path: '/drivers' }
+        });
+      }
+    }
+  }
+
+  if (canReadTrips && draftTripCount > 0) {
+    alerts.push({
+      id: 'alert-info-pending-dispatches',
+      type: 'pending_dispatches_info',
+      severity: 'Information',
+      title: 'Pending Draft Dispatches',
+      description: `${draftTripCount} Draft trip(s) are awaiting dispatch confirmation.`,
+      entityType: 'trip',
+      entityId: null,
+      relevantDate: null,
+      suggestedAction: { label: 'Open Dispatches', path: '/dispatches' }
+    });
+  }
+
+  alerts.sort((a, b) => {
+    const sevDiff =
+      (SEVERITY_PRIORITY[a.severity] ?? 99) - (SEVERITY_PRIORITY[b.severity] ?? 99);
+    if (sevDiff !== 0) {
+      return sevDiff;
+    }
+    return a.id.localeCompare(b.id);
+  });
+
+  const countsBySeverity = {
+    critical: alerts.filter((a) => a.severity === 'Critical').length,
+    warning: alerts.filter((a) => a.severity === 'Warning').length,
+    information: alerts.filter((a) => a.severity === 'Information').length
+  };
+
+  const slicedAlerts = alerts.slice(0, limit);
+
+  return {
+    alerts: slicedAlerts,
+    totalAlerts: alerts.length,
+    countsBySeverity,
     generatedAt: referenceDate.toISOString()
   };
 };

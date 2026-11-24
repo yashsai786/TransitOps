@@ -16,6 +16,7 @@ import { useHealth } from '../hooks/useHealth.js';
 import { useAuth } from '../hooks/useAuth.js';
 import { getAuthorizedNavItems, isNavItemActive } from '../config/navigation.js';
 import { getAuthorizedLandingPath, getUserRole } from '../utils/permissions.js';
+import { getDashboardAlerts } from '../services/dashboardService.js';
 
 const ROLE_LABELS = {
   fleet_manager: 'Fleet Manager',
@@ -58,6 +59,9 @@ const getUserInitials = (name, email) => {
 export const Navbar = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [alertsMenuOpen, setAlertsMenuOpen] = useState(false);
+  const [navAlerts, setNavAlerts] = useState([]);
+  const [navAlertCount, setNavAlertCount] = useState(0);
   const location = useLocation();
   const { data, error } = useHealth();
   const {
@@ -71,6 +75,7 @@ export const Navbar = () => {
 
   const profileDropdownRef = useRef(null);
   const profileTriggerRef = useRef(null);
+  const alertsDropdownRef = useRef(null);
 
   const authorizedNavItems = useMemo(
     () =>
@@ -86,7 +91,48 @@ export const Navbar = () => {
   useEffect(() => {
     setProfileMenuOpen(false);
     setMobileMenuOpen(false);
+    setAlertsMenuOpen(false);
   }, [location.pathname]);
+
+  // Fetch operational alerts count for authorized dashboard users
+  useEffect(() => {
+    if (
+      !isAuthenticated ||
+      isInitializing ||
+      !Array.isArray(permissions) ||
+      !permissions.includes('dashboard:read')
+    ) {
+      setNavAlerts([]);
+      setNavAlertCount(0);
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    getDashboardAlerts({ limit: 8 }, { signal: controller.signal })
+      .then((res) => {
+        setNavAlerts(Array.isArray(res?.alerts) ? res.alerts : []);
+        setNavAlertCount(res?.totalAlerts ?? 0);
+      })
+      .catch(() => {
+        // Keep navbar usable even if alert summary fails
+      });
+
+    return () => controller.abort();
+  }, [isAuthenticated, isInitializing, permissions, location.pathname]);
+
+  // Dismiss alerts dropdown on outside click
+  useEffect(() => {
+    if (!alertsMenuOpen) {
+      return undefined;
+    }
+    const handlePointerDown = (event) => {
+      if (alertsDropdownRef.current && !alertsDropdownRef.current.contains(event.target)) {
+        setAlertsMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    return () => document.removeEventListener('mousedown', handlePointerDown);
+  }, [alertsMenuOpen]);
 
   // Dismiss profile dropdown on outside click or Escape key
   useEffect(() => {
@@ -209,15 +255,74 @@ export const Navbar = () => {
                   <kbd className="text-[10px] bg-slate-800 text-slate-400 px-1.5 py-0.5 rounded border border-slate-700">⌘K</kbd>
                 </button>
 
-                {/* Notifications */}
-                <button
-                  type="button"
-                  aria-label="View notifications"
-                  className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-900 border border-transparent hover:border-slate-800 transition-colors relative"
-                >
-                  <Bell className="w-4 h-4" />
-                  <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 bg-sky-400 rounded-full" />
-                </button>
+                {/* Operational Alerts */}
+                <div className="relative" ref={alertsDropdownRef}>
+                  <button
+                    type="button"
+                    onClick={() => setAlertsMenuOpen((prev) => !prev)}
+                    aria-label={`View operational alerts (${navAlertCount})`}
+                    aria-expanded={alertsMenuOpen}
+                    className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-900 border border-transparent hover:border-slate-800 transition-colors relative"
+                  >
+                    <Bell className="w-4 h-4" />
+                    {navAlertCount > 0 && (
+                      <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-500 text-slate-950 text-[10px] font-bold flex items-center justify-center">
+                        {navAlertCount > 99 ? '99+' : navAlertCount}
+                      </span>
+                    )}
+                  </button>
+
+                  {alertsMenuOpen && (
+                    <div className="absolute right-0 mt-2 w-80 rounded-xl bg-slate-900 border border-slate-800 shadow-2xl overflow-hidden z-50">
+                      <div className="px-4 py-2.5 border-b border-slate-800 flex items-center justify-between text-xs">
+                        <span className="font-semibold text-white">Operational Alerts</span>
+                        <span className="font-mono text-[11px] text-slate-400">
+                          {navAlertCount} active
+                        </span>
+                      </div>
+                      {navAlerts.length === 0 ? (
+                        <div className="p-4 text-xs text-slate-400 text-center">
+                          No active operational alerts.
+                        </div>
+                      ) : (
+                        <ul className="divide-y divide-slate-800/70 max-h-72 overflow-y-auto">
+                          {navAlerts.map((alert) => (
+                            <li key={alert.id} className="p-3 text-xs space-y-1 hover:bg-slate-800/40">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold text-slate-100 truncate">
+                                  {alert.title}
+                                </span>
+                                <span
+                                  className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${
+                                    alert.severity === 'Critical'
+                                      ? 'bg-rose-500/15 text-rose-300'
+                                      : alert.severity === 'Warning'
+                                        ? 'bg-amber-500/15 text-amber-300'
+                                        : 'bg-sky-500/15 text-sky-300'
+                                  }`}
+                                >
+                                  {alert.severity}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-slate-400 leading-snug">
+                                {alert.description}
+                              </p>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      <div className="px-4 py-2 border-t border-slate-800 bg-slate-950/50 text-right">
+                        <Link
+                          to="/"
+                          onClick={() => setAlertsMenuOpen(false)}
+                          className="text-[11px] text-sky-400 hover:text-sky-300 font-medium"
+                        >
+                          View on Dashboard
+                        </Link>
+                      </div>
+                    </div>
+                  )}
+                </div>
 
                 <div className="h-4 w-px bg-slate-800" />
               </>

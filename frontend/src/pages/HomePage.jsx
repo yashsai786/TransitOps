@@ -20,6 +20,8 @@ import { useDashboard } from '../hooks/useDashboard.js';
 import { useAuth } from '../hooks/useAuth.js';
 import { StatusBadge } from '../components/StatusBadge.jsx';
 import { PermissionGuard } from '../components/PermissionGuard.jsx';
+import { RecentActivity } from '../components/dashboard/RecentActivity.jsx';
+import { OperationalAlerts } from '../components/dashboard/OperationalAlerts.jsx';
 
 const formatTimestamp = (value) => {
   if (!value) {
@@ -55,7 +57,16 @@ export const HomePage = () => {
     error,
     refreshError,
     lastUpdated,
-    refresh
+    refresh,
+    activities,
+    activityLoading,
+    activityError,
+    retryActivity,
+    alerts,
+    alertCountsBySeverity,
+    alertsLoading,
+    alertsError,
+    retryAlerts
   } = useDashboard();
   const { hasAnyPermission } = useAuth();
 
@@ -68,6 +79,17 @@ export const HomePage = () => {
   ]);
   const canAccessTrips = hasAnyPermission(['trips:read', 'trips:manage']);
   const canAccessMaintenance = hasAnyPermission(['maintenance:read', 'maintenance:manage']);
+  const canAccessFuel = hasAnyPermission(['fuel:read', 'fuel:manage', 'finance:read']);
+  const canAccessExpenses = hasAnyPermission(['expenses:read', 'expenses:manage', 'finance:read']);
+
+  const authorizedEntityPaths = {
+    vehicle: canAccessVehicles,
+    driver: canAccessDrivers,
+    trip: canAccessTrips,
+    maintenance: canAccessMaintenance,
+    fuel: canAccessFuel,
+    expense: canAccessExpenses
+  };
 
   const isHealthOffline = Boolean(healthError || (healthData && !healthData.database?.connected));
   const isUnauthorized = error?.status === 403;
@@ -638,6 +660,26 @@ export const HomePage = () => {
           </div>
         </>
       )}
+
+      {/* Independent Operational Alerts & Recent Activity Feed */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <OperationalAlerts
+          alerts={alerts}
+          countsBySeverity={alertCountsBySeverity}
+          loading={alertsLoading}
+          error={alertsError}
+          onRetry={retryAlerts}
+          authorizedPaths={authorizedEntityPaths}
+        />
+
+        <RecentActivity
+          activities={activities}
+          loading={activityLoading}
+          error={activityError}
+          onRetry={retryActivity}
+          authorizedPaths={authorizedEntityPaths}
+        />
+      </div>
     </div>
   );
 };
