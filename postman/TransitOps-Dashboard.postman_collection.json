@@ -1,0 +1,401 @@
+{
+  "info": {
+    "name": "TransitOps — Operational Dashboard API",
+    "description": "Postman collection verifying GET /api/dashboard/overview, /activity, /alerts, and /charts, fleet/date filters, validation, and JWT/RBAC authorization.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:5000/api",
+      "type": "string"
+    },
+    {
+      "key": "token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "vehicleId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "vehicleType",
+      "value": "Truck",
+      "type": "string"
+    },
+    {
+      "key": "startDate",
+      "value": "2026-10-26",
+      "type": "string"
+    },
+    {
+      "key": "endDate",
+      "value": "2026-11-25",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "01 - Dashboard Core Endpoints",
+      "item": [
+        {
+          "name": "GET Dashboard Overview",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Overview returns 200 OK with valid structure', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "  pm.expect(json.data).to.have.property('authorizedSections');",
+                  "  pm.expect(json.data).to.have.property('generatedAt');",
+                  "  if (json.data.vehicles) {",
+                  "    pm.expect(json.data.vehicles.activeFleet).to.eql(json.data.vehicles.totalVehicles - json.data.vehicles.retiredVehicles);",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": "{{baseUrl}}/dashboard/overview"
+          }
+        },
+        {
+          "name": "GET Recent Operational Activity",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Activity returns 200 OK and bounded list', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "  pm.expect(json.data.activities).to.be.an('array');",
+                  "  pm.expect(json.data.activities.length).to.be.at.most(10);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": "{{baseUrl}}/dashboard/activity?limit=10"
+          }
+        },
+        {
+          "name": "GET Operational Alerts",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Alerts returns 200 OK with severity counts', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "  pm.expect(json.data.alerts).to.be.an('array');",
+                  "  pm.expect(json.data.countsBySeverity).to.have.all.keys('critical', 'warning', 'information');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": "{{baseUrl}}/dashboard/alerts?limit=20"
+          }
+        },
+        {
+          "name": "GET Dashboard Charts",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Charts returns 200 OK and snapshot/historical metadata', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "  pm.expect(json.data).to.have.property('appliedFilters');",
+                  "  if (json.data.utilization) {",
+                  "    pm.expect(json.data.utilization.snapshotOnly).to.eql(true);",
+                  "    pm.expect(json.data.utilization.historicalSupported).to.eql(false);",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": "{{baseUrl}}/dashboard/charts?startDate={{startDate}}&endDate={{endDate}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 - Valid Fleet & Date Range Filters",
+      "item": [
+        {
+          "name": "GET Overview Filtered by Vehicle Type",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Filtered overview applies vehicleType while keeping drivers global', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.data.appliedFilters.vehicleType).to.eql(pm.collectionVariables.get('vehicleType'));",
+                  "  if (json.data.drivers) {",
+                  "    pm.expect(json.data.drivers.scope).to.eql('global');",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": "{{baseUrl}}/dashboard/overview?vehicleType={{vehicleType}}"
+          }
+        },
+        {
+          "name": "GET Charts Filtered by Vehicle ID and Date Range",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Filtered charts return 200 OK', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.data.appliedFilters.startDate).to.eql(pm.collectionVariables.get('startDate'));",
+                  "  pm.expect(json.data.appliedFilters.endDate).to.eql(pm.collectionVariables.get('endDate'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": "{{baseUrl}}/dashboard/charts?vehicleId={{vehicleId}}&startDate={{startDate}}&endDate={{endDate}}&granularity=day"
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 - Deterministic KPI Assertion (8/10/2/5 Fixture)",
+      "item": [
+        {
+          "name": "GET Overview Deterministic 25-Vehicle Fixture",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Deterministic KPIs match 25 total / 20 active / 50% util / 40% avail', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const data = pm.response.json().data;",
+                  "  pm.expect(data.vehicles.totalVehicles).to.eql(25);",
+                  "  pm.expect(data.vehicles.activeFleet).to.eql(20);",
+                  "  pm.expect(data.vehicles.availableVehicles).to.eql(8);",
+                  "  pm.expect(data.vehicles.onTripVehicles).to.eql(10);",
+                  "  pm.expect(data.vehicles.inShopVehicles).to.eql(2);",
+                  "  pm.expect(data.vehicles.retiredVehicles).to.eql(5);",
+                  "  pm.expect(data.utilization.percentage).to.eql(50);",
+                  "  pm.expect(data.availability.percentage).to.eql(40);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": "{{baseUrl}}/dashboard/overview"
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 - Negative Validation & Auth/RBAC Scenarios",
+      "item": [
+        {
+          "name": "GET Overview Invalid Vehicle Type (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Rejects unsupported vehicleType with 400', function () {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().success).to.eql(false);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": "{{baseUrl}}/dashboard/overview?vehicleType=Spaceship"
+          }
+        },
+        {
+          "name": "GET Overview Invalid Vehicle ObjectId (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Rejects invalid vehicleId ObjectId with 400', function () {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().success).to.eql(false);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": "{{baseUrl}}/dashboard/overview?vehicleId=invalid-id"
+          }
+        },
+        {
+          "name": "GET Charts Reversed Date Range (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Rejects startDate > endDate with 400', function () {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().success).to.eql(false);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": "{{baseUrl}}/dashboard/charts?startDate=2026-11-25&endDate=2026-11-01"
+          }
+        },
+        {
+          "name": "GET Activity Out-of-Bounds Limit (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Rejects limit > 50 with 400', function () {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().success).to.eql(false);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": "{{baseUrl}}/dashboard/activity?limit=100"
+          }
+        },
+        {
+          "name": "GET Overview Missing JWT (401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Rejects missing JWT with 401', function () {",
+                  "  pm.response.to.have.status(401);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/dashboard/overview"
+          }
+        },
+        {
+          "name": "GET Overview Invalid JWT (401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Rejects invalid JWT with 401', function () {",
+                  "  pm.response.to.have.status(401);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer invalid.jwt.token" }
+            ],
+            "url": "{{baseUrl}}/dashboard/overview"
+          }
+        }
+      ]
+    }
+  ]
+}
