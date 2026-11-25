@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import Vehicle from '../models/Vehicle.js';
 import Driver from '../models/Driver.js';
 import Trip from '../models/Trip.js';
@@ -16,30 +17,181 @@ import {
 } from '../utils/driverCompliance.js';
 
 const KNOWN_VEHICLE_STATUSES = new Set(['Available', 'On Trip', 'In Shop', 'Retired']);
+const VEHICLE_STATUS_ORDER = ['Available', 'On Trip', 'In Shop', 'Retired'];
+const VEHICLE_TYPES = Vehicle.schema.path('type')?.enumValues || [
+  'Truck',
+  'Van',
+  'Bus',
+  'Trailer',
+  'Semi-Trailer',
+  'Tanker',
+  'Pickup'
+];
+const MAX_CHART_RANGE_DAYS = 365;
+const VALID_GRANULARITIES = new Set(['auto', 'day', 'week']);
 
-const getStartOfTodayInAppTimezone = (referenceDate = new Date()) => {
-  const timeZone = getApplicationTimezone();
+const formatDateKeyInTimezone = (date, timeZone) => {
   const formatter = new Intl.DateTimeFormat('en-CA', {
     timeZone,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit'
   });
-  const parts = formatter.formatToParts(referenceDate);
-  const year = Number(parts.find((p) => p.type === 'year')?.value);
-  const month = Number(parts.find((p) => p.type === 'month')?.value);
-  const day = Number(parts.find((p) => p.type === 'day')?.value);
+  const parts = formatter.formatToParts(date);
+  const year = parts.find((p) => p.type === 'year')?.value;
+  const month = parts.find((p) => p.type === 'month')?.value;
+  const day = parts.find((p) => p.type === 'day')?.value;
+  return `${year}-${month}-${day}`;
+};
+
+const addDaysToDateKey = (dateKey, deltaDays) => {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return dt.toISOString().slice(0, 10);
+};
+
+const parseDateKeyToUtcRange = (dateKey, timeZone, endOfDay = false) => {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const targetLocalMs = Date.UTC(
+    y,
+    m - 1,
+    d,
+    endOfDay ? 23 : 0,
+    endOfDay ? 59 : 0,
+    endOfDay ? 59 : 0,
+    endOfDay ? 999 : 0
+  );
+  // Iteratively converge UTC timestamp whose wall-clock in `timeZone` matches `targetLocalMs`
+  let utcGuess = targetLocalMs;
+  for (let i = 0; i < 2; i += 1) {
+    const guessDate = new Date(utcGuess);
+    const fmt = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23'
+    });
+    const parts = fmt.formatToParts(guessDate);
+    const gy = Number(parts.find((p) => p.type === 'year')?.value);
+    const gm = Number(parts.find((p) => p.type === 'month')?.value);
+    const gd = Number(parts.find((p) => p.type === 'day')?.value);
+    const gh = Number(parts.find((p) => p.type === 'hour')?.value);
+    const gmin = Number(parts.find((p) => p.type === 'minute')?.value);
+    const gs = Number(parts.find((p) => p.type === 'second')?.value);
+    const observedLocalMs = Date.UTC(gy, gm - 1, gd, gh, gmin, gs, endOfDay ? 999 : 0);
+    utcGuess += targetLocalMs - observedLocalMs;
+  }
+  return new Date(utcGuess);
+};
+
+const parseFleetFilters = (rawFilters = {}) => {
+  const rawType = rawFilters?.vehicleType;
+  const rawId = rawFilters?.vehicleId;
+
+  let vehicleType = null;
+  if (rawType !== undefined && rawType !== null && String(rawType).trim() !== '') {
+    const trimmedType = String(rawType).trim();
+    if (!VEHICLE_TYPES.includes(trimmedType)) {
+      throw new AppError(
+        `Invalid vehicleType '${trimmedType}'. Supported types: ${VEHICLE_TYPES.join(', ')}.`,
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    vehicleType = trimmedType;
+  }
+
+  let vehicleId = null;
+  let vehicleObjectId = null;
+  if (rawId !== undefined && rawId !== null && String(rawId).trim() !== '') {
+    const trimmedId = String(rawId).trim();
+    if (!mongoose.Types.ObjectId.isValid(trimmedId)) {
+      throw new AppError('Invalid vehicleId ObjectId format.', 400, 'VALIDATION_ERROR');
+    }
+    vehicleId = trimmedId;
+    vehicleObjectId = new mongoose.Types.ObjectId(trimmedId);
+  }
+
+  return { vehicleType, vehicleId, vehicleObjectId };
+};
+
+const resolveFleetScope = async ({ vehicleType, vehicleId, vehicleObjectId }) => {
+  const vehicleMatch = {};
+  if (vehicleType) vehicleMatch.type = vehicleType;
+  if (vehicleObjectId) vehicleMatch._id = vehicleObjectId;
+
+  const hasFilter = Boolean(vehicleType || vehicleId);
+  if (!hasFilter) {
+    return {
+      hasFilter: false,
+      vehicleMatch: {},
+      relatedMatch: {},
+      emptyRelated: false
+    };
+  }
+
+  // If only vehicleId is supplied, filter Trip/MaintenanceLog directly on indexed `vehicle`
+  if (!vehicleType && vehicleObjectId) {
+    return {
+      hasFilter: true,
+      vehicleMatch,
+      relatedMatch: { vehicle: vehicleObjectId },
+      emptyRelated: false
+    };
+  }
+
+  const matchingVehicles = await Vehicle.find(vehicleMatch).select('_id').lean();
+  if (matchingVehicles.length === 0) {
+    return {
+      hasFilter: true,
+      vehicleMatch,
+      relatedMatch: null,
+      emptyRelated: true
+    };
+  }
+
+  const matchingIds = matchingVehicles.map((v) => v._id);
+  return {
+    hasFilter: true,
+    vehicleMatch,
+    relatedMatch: { vehicle: { $in: matchingIds } },
+    emptyRelated: false
+  };
+};
+
+const getStartOfTodayInAppTimezone = (referenceDate = new Date()) => {
+  const timeZone = getApplicationTimezone();
+  const dateKey = formatDateKeyInTimezone(referenceDate, timeZone);
+  const [year, month, day] = dateKey.split('-').map(Number);
   return new Date(Date.UTC(year, month - 1, day));
 };
 
 const hasAny = (permissionSet, requiredList) =>
   requiredList.some((perm) => permissionSet.has(perm));
 
-const getVehicleAndAvailabilityMetrics = async () => {
+const getVehicleAndAvailabilityMetrics = async (fleetScope) => {
+  const vehicleMatch = fleetScope?.vehicleMatch || {};
+  const relatedMatch = fleetScope?.relatedMatch || {};
+  const emptyRelated = Boolean(fleetScope?.emptyRelated);
+
   const [statusRows, dispatchedVehicleIds, activeMaintenanceVehicleIds] = await Promise.all([
-    Vehicle.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]),
-    Trip.distinct('vehicle', { status: 'Dispatched' }),
-    MaintenanceLog.distinct('vehicle', { status: { $in: ACTIVE_MAINTENANCE_STATUSES } })
+    Vehicle.aggregate([
+      ...(Object.keys(vehicleMatch).length > 0 ? [{ $match: vehicleMatch }] : []),
+      { $group: { _id: '$status', count: { $sum: 1 } } }
+    ]),
+    emptyRelated
+      ? Promise.resolve([])
+      : Trip.distinct('vehicle', { status: 'Dispatched', ...relatedMatch }),
+    emptyRelated
+      ? Promise.resolve([])
+      : MaintenanceLog.distinct('vehicle', {
+          status: { $in: ACTIVE_MAINTENANCE_STATUSES },
+          ...relatedMatch
+        })
   ]);
 
   let availableVehicles = 0;
@@ -188,8 +340,21 @@ const getDriverMetrics = async (canViewCompliance, referenceDate) => {
   };
 };
 
-const getTripMetrics = async () => {
+const getTripMetrics = async (fleetScope) => {
+  if (fleetScope?.emptyRelated) {
+    return {
+      totalTrips: 0,
+      draftTrips: 0,
+      pendingDispatches: 0,
+      activeTrips: 0,
+      completedTrips: 0,
+      cancelledTrips: 0
+    };
+  }
+
+  const relatedMatch = fleetScope?.relatedMatch || {};
   const statusRows = await Trip.aggregate([
+    ...(Object.keys(relatedMatch).length > 0 ? [{ $match: relatedMatch }] : []),
     { $group: { _id: '$status', count: { $sum: 1 } } }
   ]);
 
@@ -219,10 +384,22 @@ const getTripMetrics = async () => {
   };
 };
 
-const getMaintenanceMetrics = async (referenceDate) => {
+const getMaintenanceMetrics = async (referenceDate, fleetScope) => {
+  if (fleetScope?.emptyRelated) {
+    return {
+      scheduledMaintenance: 0,
+      activeMaintenance: 0,
+      completedMaintenance: 0,
+      cancelledMaintenance: 0,
+      overdueScheduledMaintenance: 0
+    };
+  }
+
   const todayStart = getStartOfTodayInAppTimezone(referenceDate);
+  const relatedMatch = fleetScope?.relatedMatch || {};
 
   const [facetResult] = await MaintenanceLog.aggregate([
+    ...(Object.keys(relatedMatch).length > 0 ? [{ $match: relatedMatch }] : []),
     {
       $facet: {
         statusCounts: [{ $group: { _id: '$status', count: { $sum: 1 } } }],
@@ -259,10 +436,12 @@ const getMaintenanceMetrics = async (referenceDate) => {
  * Aggregate real-time operational KPIs scoped strictly to the caller's RBAC permissions.
  * Unauthorized metric groups are returned as null (never disguised as zero counts).
  * @param {string[]} userPermissions
+ * @param {{ vehicleType?: string, vehicleId?: string }} [rawFilters]
  */
-export const getDashboardOverview = async (userPermissions = []) => {
+export const getDashboardOverview = async (userPermissions = [], rawFilters = {}) => {
   const permSet = new Set(Array.isArray(userPermissions) ? userPermissions : []);
   const referenceDate = new Date();
+  const parsedFilters = parseFleetFilters(rawFilters);
 
   const canReadVehicles = hasAny(permSet, [PERMISSIONS.VEHICLES_READ, PERMISSIONS.VEHICLES_MANAGE]);
   const canReadDrivers = hasAny(permSet, [
@@ -282,20 +461,32 @@ export const getDashboardOverview = async (userPermissions = []) => {
     PERMISSIONS.MAINTENANCE_MANAGE
   ]);
 
+  const fleetScope =
+    canReadVehicles || canReadTrips || canReadMaintenance
+      ? await resolveFleetScope(parsedFilters)
+      : { hasFilter: false, vehicleMatch: {}, relatedMatch: {}, emptyRelated: false };
+
   const [vehicleResult, drivers, trips, maintenance] = await Promise.all([
-    canReadVehicles ? getVehicleAndAvailabilityMetrics() : Promise.resolve(null),
+    canReadVehicles ? getVehicleAndAvailabilityMetrics(fleetScope) : Promise.resolve(null),
     canReadDrivers ? getDriverMetrics(canViewDriverCompliance, referenceDate) : Promise.resolve(null),
-    canReadTrips ? getTripMetrics() : Promise.resolve(null),
-    canReadMaintenance ? getMaintenanceMetrics(referenceDate) : Promise.resolve(null)
+    canReadTrips ? getTripMetrics(fleetScope) : Promise.resolve(null),
+    canReadMaintenance ? getMaintenanceMetrics(referenceDate, fleetScope) : Promise.resolve(null)
   ]);
 
   return {
     vehicles: vehicleResult?.vehicles || null,
-    drivers,
+    drivers: drivers ? { ...drivers, scope: 'global' } : null,
     trips,
     maintenance,
     utilization: vehicleResult?.utilization || null,
     availability: vehicleResult?.availability || null,
+    appliedFilters: {
+      vehicleType: parsedFilters.vehicleType,
+      vehicleId: parsedFilters.vehicleId
+    },
+    scopeNotes: {
+      drivers: 'Global fleet driver metrics (not filtered by vehicleType or vehicleId).'
+    },
     authorizedSections: {
       vehicles: canReadVehicles,
       drivers: canReadDrivers,
@@ -831,6 +1022,402 @@ export const getDashboardAlerts = async (userPermissions = [], rawLimit) => {
     alerts: slicedAlerts,
     totalAlerts: alerts.length,
     countsBySeverity,
+    generatedAt: referenceDate.toISOString()
+  };
+};
+
+const parseIsoDateOnly = (rawDate, fieldName, timeZone) => {
+  const str = String(rawDate).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+    const [y, m, d] = str.split('-').map(Number);
+    const check = new Date(Date.UTC(y, m - 1, d));
+    if (
+      check.getUTCFullYear() !== y ||
+      check.getUTCMonth() !== m - 1 ||
+      check.getUTCDate() !== d
+    ) {
+      throw new AppError(`${fieldName} is not a valid calendar date.`, 400, 'VALIDATION_ERROR');
+    }
+    return str;
+  }
+
+  const parsed = new Date(str);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new AppError(
+      `${fieldName} must be a valid ISO date (YYYY-MM-DD).`,
+      400,
+      'VALIDATION_ERROR'
+    );
+  }
+  return formatDateKeyInTimezone(parsed, timeZone);
+};
+
+const parseChartDateRange = (rawQuery = {}, referenceDate = new Date()) => {
+  const timeZone = getApplicationTimezone();
+  const todayKey = formatDateKeyInTimezone(referenceDate, timeZone);
+
+  const hasStart =
+    rawQuery?.startDate !== undefined &&
+    rawQuery?.startDate !== null &&
+    String(rawQuery.startDate).trim() !== '';
+  const hasEnd =
+    rawQuery?.endDate !== undefined &&
+    rawQuery?.endDate !== null &&
+    String(rawQuery.endDate).trim() !== '';
+
+  const endKey = hasEnd ? parseIsoDateOnly(rawQuery.endDate, 'endDate', timeZone) : todayKey;
+  const startKey = hasStart
+    ? parseIsoDateOnly(rawQuery.startDate, 'startDate', timeZone)
+    : addDaysToDateKey(endKey, -29);
+
+  if (startKey > endKey) {
+    throw new AppError('startDate cannot be after endDate.', 400, 'VALIDATION_ERROR');
+  }
+
+  const [sy, sm, sd] = startKey.split('-').map(Number);
+  const [ey, em, ed] = endKey.split('-').map(Number);
+  const diffDays =
+    Math.round((Date.UTC(ey, em - 1, ed) - Date.UTC(sy, sm - 1, sd)) / (24 * 60 * 60 * 1000)) + 1;
+
+  if (diffDays > MAX_CHART_RANGE_DAYS + 1) {
+    throw new AppError(
+      `Date range cannot exceed ${MAX_CHART_RANGE_DAYS} days.`,
+      400,
+      'VALIDATION_ERROR'
+    );
+  }
+
+  const rawGranularity =
+    rawQuery?.granularity !== undefined &&
+    rawQuery?.granularity !== null &&
+    String(rawQuery.granularity).trim() !== ''
+      ? String(rawQuery.granularity).trim().toLowerCase()
+      : 'auto';
+
+  if (!VALID_GRANULARITIES.has(rawGranularity)) {
+    throw new AppError(
+      "granularity must be one of: 'auto', 'day', 'week'.",
+      400,
+      'VALIDATION_ERROR'
+    );
+  }
+
+  const resolvedGranularity =
+    rawGranularity === 'auto' ? (diffDays <= 31 ? 'day' : 'week') : rawGranularity;
+
+  return {
+    timeZone,
+    startDate: startKey,
+    endDate: endKey,
+    totalDays: diffDays,
+    granularity: rawGranularity,
+    resolvedGranularity,
+    rangeStartUtc: parseDateKeyToUtcRange(startKey, timeZone, false),
+    rangeEndUtc: parseDateKeyToUtcRange(endKey, timeZone, true)
+  };
+};
+
+const getVehicleTypeDistribution = async (fleetScope) => {
+  const vehicleMatch = fleetScope?.vehicleMatch || {};
+  const rows = await Vehicle.aggregate([
+    ...(Object.keys(vehicleMatch).length > 0 ? [{ $match: vehicleMatch }] : []),
+    {
+      $group: {
+        _id: '$type',
+        active: {
+          $sum: { $cond: [{ $ne: ['$status', 'Retired'] }, 1, 0] }
+        },
+        retired: {
+          $sum: { $cond: [{ $eq: ['$status', 'Retired'] }, 1, 0] }
+        },
+        total: { $sum: 1 }
+      }
+    }
+  ]);
+
+  const byType = new Map();
+  for (const row of rows) {
+    byType.set(row._id, {
+      type: row._id,
+      active: row.active || 0,
+      retired: row.retired || 0,
+      total: row.total || 0
+    });
+  }
+
+  const series = VEHICLE_TYPES.map((type) => {
+    const found = byType.get(type);
+    return found || { type, active: 0, retired: 0, total: 0 };
+  });
+
+  return {
+    snapshotOnly: true,
+    categories: VEHICLE_TYPES,
+    series
+  };
+};
+
+const buildTripActivityBuckets = ({
+  startDate,
+  endDate,
+  resolvedGranularity,
+  createdMap,
+  dispatchedMap,
+  completedMap,
+  cancelledMap
+}) => {
+  const buckets = [];
+  if (resolvedGranularity === 'day') {
+    let cursor = startDate;
+    while (cursor <= endDate) {
+      buckets.push({
+        key: cursor,
+        label: cursor,
+        startDate: cursor,
+        endDate: cursor,
+        created: createdMap.get(cursor) || 0,
+        dispatched: dispatchedMap.get(cursor) || 0,
+        completed: completedMap.get(cursor) || 0,
+        cancelled: cancelledMap.get(cursor) || 0
+      });
+      cursor = addDaysToDateKey(cursor, 1);
+    }
+    return buckets;
+  }
+
+  // Group contiguous 7-day intervals starting from `startDate`
+  let cursor = startDate;
+  while (cursor <= endDate) {
+    const candidateEnd = addDaysToDateKey(cursor, 6);
+    const bucketEnd = candidateEnd <= endDate ? candidateEnd : endDate;
+    let created = 0;
+    let dispatched = 0;
+    let completed = 0;
+    let cancelled = 0;
+
+    let day = cursor;
+    while (day <= bucketEnd) {
+      created += createdMap.get(day) || 0;
+      dispatched += dispatchedMap.get(day) || 0;
+      completed += completedMap.get(day) || 0;
+      cancelled += cancelledMap.get(day) || 0;
+      day = addDaysToDateKey(day, 1);
+    }
+
+    buckets.push({
+      key: `${cursor}_${bucketEnd}`,
+      label: cursor === bucketEnd ? cursor : `${cursor} – ${bucketEnd}`,
+      startDate: cursor,
+      endDate: bucketEnd,
+      created,
+      dispatched,
+      completed,
+      cancelled
+    });
+
+    cursor = addDaysToDateKey(bucketEnd, 1);
+  }
+  return buckets;
+};
+
+const getTripActivityChartData = async (fleetScope, dateRange) => {
+  const {
+    timeZone,
+    startDate,
+    endDate,
+    resolvedGranularity,
+    rangeStartUtc,
+    rangeEndUtc
+  } = dateRange;
+
+  if (fleetScope?.emptyRelated) {
+    const emptyMap = new Map();
+    const buckets = buildTripActivityBuckets({
+      startDate,
+      endDate,
+      resolvedGranularity,
+      createdMap: emptyMap,
+      dispatchedMap: emptyMap,
+      completedMap: emptyMap,
+      cancelledMap: emptyMap
+    });
+    return {
+      timezone: timeZone,
+      granularity: resolvedGranularity,
+      startDate,
+      endDate,
+      availableSeries: ['created', 'dispatched', 'completed', 'cancelled'],
+      buckets,
+      totals: { created: 0, dispatched: 0, completed: 0, cancelled: 0 }
+    };
+  }
+
+  const relatedMatch = fleetScope?.relatedMatch || {};
+  const buildSeriesPipeline = (dateField) => [
+    {
+      $match: {
+        ...relatedMatch,
+        [dateField]: { $gte: rangeStartUtc, $lte: rangeEndUtc }
+      }
+    },
+    {
+      $group: {
+        _id: {
+          $dateToString: {
+            format: '%Y-%m-%d',
+            date: `$${dateField}`,
+            timezone: timeZone
+          }
+        },
+        count: { $sum: 1 }
+      }
+    }
+  ];
+
+  const [facetResult] = await Trip.aggregate([
+    ...(Object.keys(relatedMatch).length > 0 ? [{ $match: relatedMatch }] : []),
+    {
+      $facet: {
+        created: buildSeriesPipeline('createdAt'),
+        dispatched: buildSeriesPipeline('dispatchedAt'),
+        completed: buildSeriesPipeline('completedAt'),
+        cancelled: buildSeriesPipeline('cancelledAt')
+      }
+    }
+  ]);
+
+  const toCountMap = (rows = []) => {
+    const map = new Map();
+    for (const row of rows) {
+      if (row._id) map.set(row._id, row.count || 0);
+    }
+    return map;
+  };
+
+  const createdMap = toCountMap(facetResult?.created);
+  const dispatchedMap = toCountMap(facetResult?.dispatched);
+  const completedMap = toCountMap(facetResult?.completed);
+  const cancelledMap = toCountMap(facetResult?.cancelled);
+
+  const buckets = buildTripActivityBuckets({
+    startDate,
+    endDate,
+    resolvedGranularity,
+    createdMap,
+    dispatchedMap,
+    completedMap,
+    cancelledMap
+  });
+
+  const totals = buckets.reduce(
+    (acc, b) => ({
+      created: acc.created + b.created,
+      dispatched: acc.dispatched + b.dispatched,
+      completed: acc.completed + b.completed,
+      cancelled: acc.cancelled + b.cancelled
+    }),
+    { created: 0, dispatched: 0, completed: 0, cancelled: 0 }
+  );
+
+  return {
+    timezone: timeZone,
+    granularity: resolvedGranularity,
+    startDate,
+    endDate,
+    availableSeries: ['created', 'dispatched', 'completed', 'cancelled'],
+    buckets,
+    totals
+  };
+};
+
+/**
+ * Aggregate operational chart datasets with validated fleet and date-range filters.
+ * Preserves strict separation between current fleet snapshots and historical trip activity.
+ */
+export const getDashboardCharts = async (userPermissions = [], rawQuery = {}) => {
+  const permSet = new Set(Array.isArray(userPermissions) ? userPermissions : []);
+  const referenceDate = new Date();
+  const parsedFilters = parseFleetFilters(rawQuery);
+  const dateRange = parseChartDateRange(rawQuery, referenceDate);
+
+  const canReadVehicles = hasAny(permSet, [PERMISSIONS.VEHICLES_READ, PERMISSIONS.VEHICLES_MANAGE]);
+  const canReadTrips = hasAny(permSet, [PERMISSIONS.TRIPS_READ, PERMISSIONS.TRIPS_MANAGE]);
+
+  const fleetScope =
+    canReadVehicles || canReadTrips
+      ? await resolveFleetScope(parsedFilters)
+      : { hasFilter: false, vehicleMatch: {}, relatedMatch: {}, emptyRelated: false };
+
+  const [vehicleMetrics, vehicleTypes, tripActivity, filterVehicles] = await Promise.all([
+    canReadVehicles ? getVehicleAndAvailabilityMetrics(fleetScope) : Promise.resolve(null),
+    canReadVehicles ? getVehicleTypeDistribution(fleetScope) : Promise.resolve(null),
+    canReadTrips ? getTripActivityChartData(fleetScope, dateRange) : Promise.resolve(null),
+    canReadVehicles
+      ? Vehicle.find({})
+          .select('registrationNumber model type status')
+          .sort({ registrationNumber: 1 })
+          .lean()
+      : Promise.resolve(null)
+  ]);
+
+  const fleetStatus = vehicleMetrics
+    ? {
+        snapshotOnly: true,
+        totalVehicles: vehicleMetrics.vehicles.totalVehicles,
+        activeFleet: vehicleMetrics.vehicles.activeFleet,
+        distribution: VEHICLE_STATUS_ORDER.map((status) => {
+          const countMap = {
+            Available: vehicleMetrics.vehicles.availableVehicles,
+            'On Trip': vehicleMetrics.vehicles.onTripVehicles,
+            'In Shop': vehicleMetrics.vehicles.inShopVehicles,
+            Retired: vehicleMetrics.vehicles.retiredVehicles
+          };
+          return { status, count: countMap[status] ?? 0 };
+        })
+      }
+    : null;
+
+  const utilization = vehicleMetrics
+    ? {
+        ...vehicleMetrics.utilization,
+        historicalSupported: false,
+        historicalLimitationNote:
+          'Historical fleet utilization is not computed because historical daily vehicle status and fleet membership snapshots are not stored. Displaying current utilization snapshot alongside historical trip activity.'
+      }
+    : null;
+
+  return {
+    appliedFilters: {
+      vehicleType: parsedFilters.vehicleType,
+      vehicleId: parsedFilters.vehicleId,
+      startDate: dateRange.startDate,
+      endDate: dateRange.endDate,
+      granularity: dateRange.granularity,
+      resolvedGranularity: dateRange.resolvedGranularity,
+      timezone: dateRange.timeZone
+    },
+    fleetStatus,
+    utilization,
+    vehicleTypes,
+    tripActivity,
+    filterOptions: canReadVehicles
+      ? {
+          vehicleTypes: VEHICLE_TYPES,
+          vehicles: (filterVehicles || []).map((v) => ({
+            _id: String(v._id),
+            registrationNumber: v.registrationNumber,
+            model: v.model,
+            type: v.type,
+            status: v.status
+          }))
+        }
+      : null,
+    authorizedSections: {
+      fleetStatus: canReadVehicles,
+      utilization: canReadVehicles,
+      vehicleTypes: canReadVehicles,
+      tripActivity: canReadTrips
+    },
     generatedAt: referenceDate.toISOString()
   };
 };

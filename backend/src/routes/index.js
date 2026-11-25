@@ -117,9 +117,10 @@ apiRouter.get('/', (req, res) => {
         delete: 'DELETE /api/expenses/:id'
       },
       dashboard: {
-        overview: 'GET /api/dashboard/overview',
+        overview: 'GET /api/dashboard/overview?vehicleType=&vehicleId=',
         activity: 'GET /api/dashboard/activity?limit=10',
-        alerts: 'GET /api/dashboard/alerts?limit=20'
+        alerts: 'GET /api/dashboard/alerts?limit=20',
+        charts: 'GET /api/dashboard/charts?vehicleType=&vehicleId=&startDate=&endDate=&granularity=auto'
       }
     }
   });

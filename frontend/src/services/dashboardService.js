@@ -2,11 +2,46 @@ import apiClient from './api.js';
 
 /**
  * Retrieve aggregated operational KPIs from GET /api/dashboard/overview.
+ * @param {{ vehicleType?: string, vehicleId?: string }} [queryParams]
  * @param {{ signal?: AbortSignal }} [config]
  * @returns {Promise<Object | null>}
  */
-export const getDashboardOverview = async (config = {}) => {
-  const response = await apiClient.get('/dashboard/overview', config);
+export const getDashboardOverview = async (queryParams = {}, config = {}) => {
+  const params = {};
+  if (queryParams.vehicleType) params.vehicleType = queryParams.vehicleType;
+  if (queryParams.vehicleId) params.vehicleId = queryParams.vehicleId;
+
+  const response = await apiClient.get('/dashboard/overview', {
+    ...config,
+    params
+  });
+  return response.data?.data || null;
+};
+
+/**
+ * Retrieve filtered fleet status, utilization, vehicle type, and historical trip activity charts.
+ * @param {{
+ *   vehicleType?: string,
+ *   vehicleId?: string,
+ *   startDate?: string,
+ *   endDate?: string,
+ *   granularity?: string
+ * }} [queryParams]
+ * @param {{ signal?: AbortSignal }} [config]
+ * @returns {Promise<Object | null>}
+ */
+export const getDashboardCharts = async (queryParams = {}, config = {}) => {
+  const params = {};
+  if (queryParams.vehicleType) params.vehicleType = queryParams.vehicleType;
+  if (queryParams.vehicleId) params.vehicleId = queryParams.vehicleId;
+  if (queryParams.startDate) params.startDate = queryParams.startDate;
+  if (queryParams.endDate) params.endDate = queryParams.endDate;
+  if (queryParams.granularity) params.granularity = queryParams.granularity;
+
+  const response = await apiClient.get('/dashboard/charts', {
+    ...config,
+    params
+  });
   return response.data?.data || null;
 };
 

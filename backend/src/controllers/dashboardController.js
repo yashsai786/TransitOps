@@ -7,7 +7,10 @@ import * as dashboardService from '../services/dashboardService.js';
 export const getDashboardOverview = async (req, res, next) => {
   try {
     const userPermissions = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
-    const overview = await dashboardService.getDashboardOverview(userPermissions);
+    const overview = await dashboardService.getDashboardOverview(userPermissions, {
+      vehicleType: req.query?.vehicleType,
+      vehicleId: req.query?.vehicleId
+    });
 
     res.status(200).json({
       success: true,
@@ -56,6 +59,30 @@ export const getDashboardAlerts = async (req, res, next) => {
       success: true,
       count: alerts.alerts.length,
       data: alerts
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * GET /api/dashboard/charts
+ * Return filtered fleet status, utilization, vehicle type, and historical trip activity chart datasets.
+ */
+export const getDashboardCharts = async (req, res, next) => {
+  try {
+    const userPermissions = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
+    const charts = await dashboardService.getDashboardCharts(userPermissions, {
+      vehicleType: req.query?.vehicleType,
+      vehicleId: req.query?.vehicleId,
+      startDate: req.query?.startDate,
+      endDate: req.query?.endDate,
+      granularity: req.query?.granularity
+    });
+
+    res.status(200).json({
+      success: true,
+      data: charts
     });
   } catch (error) {
     next(error);

@@ -22,6 +22,11 @@ import { StatusBadge } from '../components/StatusBadge.jsx';
 import { PermissionGuard } from '../components/PermissionGuard.jsx';
 import { RecentActivity } from '../components/dashboard/RecentActivity.jsx';
 import { OperationalAlerts } from '../components/dashboard/OperationalAlerts.jsx';
+import { DashboardFilters } from '../components/dashboard/DashboardFilters.jsx';
+import { FleetStatusChart } from '../components/dashboard/FleetStatusChart.jsx';
+import { FleetUtilizationChart } from '../components/dashboard/FleetUtilizationChart.jsx';
+import { VehicleTypeChart } from '../components/dashboard/VehicleTypeChart.jsx';
+import { TripActivityChart } from '../components/dashboard/TripActivityChart.jsx';
 
 const formatTimestamp = (value) => {
   if (!value) {
@@ -58,6 +63,20 @@ export const HomePage = () => {
     refreshError,
     lastUpdated,
     refresh,
+    filters,
+    hasActiveFilters,
+    dateValidationError,
+    setVehicleType,
+    setVehicleId,
+    applyPreset,
+    setCustomDateRange,
+    setGranularity,
+    resetFilters,
+    charts,
+    chartsLoading,
+    chartsRefreshing,
+    chartsError,
+    retryCharts,
     activities,
     activityLoading,
     activityError,
@@ -170,8 +189,9 @@ export const HomePage = () => {
   }
 
   if (drivers) {
+    const hasFleetFilter = Boolean(filters.vehicleType || filters.vehicleId);
     kpiCards.push({
-      title: 'Drivers On Duty',
+      title: hasFleetFilter ? 'Drivers On Duty (Global)' : 'Drivers On Duty',
       value: drivers.onDutyDrivers.toLocaleString(),
       subtext: `${drivers.availableDrivers} Available · ${drivers.onTripDrivers} On Trip`,
       icon: Users,
@@ -291,6 +311,26 @@ export const HomePage = () => {
             Retry
           </button>
         </div>
+      )}
+
+      {/* Fleet & Historical Date Range Filters */}
+      {(canAccessVehicles || canAccessTrips) && !isUnauthorized && (
+        <DashboardFilters
+          filters={filters}
+          filterOptions={charts?.filterOptions}
+          canFilterVehicles={canAccessVehicles}
+          canFilterTrips={canAccessTrips}
+          hasActiveFilters={hasActiveFilters}
+          dateValidationError={dateValidationError}
+          isRefreshing={refreshing || chartsRefreshing}
+          onVehicleTypeChange={setVehicleType}
+          onVehicleIdChange={setVehicleId}
+          onPresetChange={applyPreset}
+          onCustomDateRangeChange={setCustomDateRange}
+          onGranularityChange={setGranularity}
+          onReset={resetFilters}
+          onRefresh={refresh}
+        />
       )}
 
       {/* Initial Loading Skeletons (Never Shows Zero Placeholders) */}
@@ -659,6 +699,44 @@ export const HomePage = () => {
             )}
           </div>
         </>
+      )}
+
+      {/* Independent Operational Visualizations */}
+      {(canAccessVehicles || canAccessTrips) && !isUnauthorized && (
+        <div className="space-y-6">
+          {canAccessVehicles && (
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              <FleetStatusChart
+                data={charts?.fleetStatus}
+                loading={chartsLoading}
+                error={chartsError}
+                onRetry={retryCharts}
+                canViewVehicles={canAccessVehicles}
+              />
+              <FleetUtilizationChart
+                data={charts?.utilization}
+                loading={chartsLoading}
+                error={chartsError}
+                onRetry={retryCharts}
+              />
+              <VehicleTypeChart
+                data={charts?.vehicleTypes}
+                loading={chartsLoading}
+                error={chartsError}
+                onRetry={retryCharts}
+              />
+            </div>
+          )}
+
+          {canAccessTrips && (
+            <TripActivityChart
+              data={charts?.tripActivity}
+              loading={chartsLoading}
+              error={chartsError}
+              onRetry={retryCharts}
+            />
+          )}
+        </div>
       )}
 
       {/* Independent Operational Alerts & Recent Activity Feed */}
