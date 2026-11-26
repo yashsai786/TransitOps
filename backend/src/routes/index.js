@@ -9,6 +9,7 @@ import maintenanceRoutes from './maintenanceRoutes.js';
 import fuelRoutes from './fuelRoutes.js';
 import expenseRoutes from './expenseRoutes.js';
 import dashboardRoutes from './dashboardRoutes.js';
+import reportRoutes from './reportRoutes.js';
 
 const apiRouter = Router();
 
@@ -41,6 +42,9 @@ apiRouter.use('/expenses', expenseRoutes);
 
 // Operational Dashboard KPIs
 apiRouter.use('/dashboard', dashboardRoutes);
+
+// Operational & Financial Reports
+apiRouter.use('/reports', reportRoutes);
 
 // Base API route
 apiRouter.get('/', (req, res) => {
@@ -121,6 +125,9 @@ apiRouter.get('/', (req, res) => {
         activity: 'GET /api/dashboard/activity?limit=10',
         alerts: 'GET /api/dashboard/alerts?limit=20',
         charts: 'GET /api/dashboard/charts?vehicleType=&vehicleId=&startDate=&endDate=&granularity=auto'
+      },
+      reports: {
+        fuelEfficiency: 'GET /api/reports/fuel-efficiency?vehicleType=&vehicleId=&startDate=&endDate=&page=1&limit=20'
       }
     }
   });
