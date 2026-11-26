@@ -1,7 +1,11 @@
 import { Router } from 'express';
-import { getFuelEfficiencyReport } from '../controllers/reportController.js';
+import {
+  getFuelEfficiencyReport,
+  getOperatingCostsReport,
+  getVehiclePerformanceReport
+} from '../controllers/reportController.js';
 import { authenticateToken } from '../middleware/authMiddleware.js';
-import { requirePermission } from '../middleware/rbacMiddleware.js';
+import { requirePermission, requireAnyPermission } from '../middleware/rbacMiddleware.js';
 import { PERMISSIONS } from '../config/roles.js';
 
 const router = Router();
@@ -11,5 +15,15 @@ router.use(authenticateToken);
 router.use(requirePermission(PERMISSIONS.REPORTS_READ));
 
 router.get('/fuel-efficiency', getFuelEfficiencyReport);
+router.get(
+  '/operating-costs',
+  requireAnyPermission(PERMISSIONS.FINANCE_READ, PERMISSIONS.EXPENSES_READ, PERMISSIONS.FUEL_READ),
+  getOperatingCostsReport
+);
+router.get(
+  '/vehicle-performance',
+  requirePermission(PERMISSIONS.FINANCE_READ),
+  getVehiclePerformanceReport
+);
 
 export default router;

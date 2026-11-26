@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { X, AlertCircle, Loader2, CheckCircle2, Gauge } from 'lucide-react';
 import { completeTrip } from '../../services/tripService.js';
+import { useAuth } from '../../hooks/useAuth.js';
 import { StatusBadge } from '../StatusBadge.jsx';
 
 const formatDateTime = (value) => {
@@ -31,8 +32,12 @@ export const CompleteTripForm = ({
   onSuccess,
   onConflictRefresh
 }) => {
+  const { hasAnyPermission } = useAuth();
+  const canRecordRevenue = hasAnyPermission(['finance:read', 'expenses:manage']);
+
   const [finalOdometer, setFinalOdometer] = useState('');
   const [fuelConsumed, setFuelConsumed] = useState('');
+  const [actualRevenue, setActualRevenue] = useState('');
   const [fieldErrors, setFieldErrors] = useState({});
   const [apiError, setApiError] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -47,6 +52,7 @@ export const CompleteTripForm = ({
 
     setFinalOdometer('');
     setFuelConsumed('');
+    setActualRevenue('');
     setFieldErrors({});
     setApiError(null);
 
@@ -103,6 +109,13 @@ export const CompleteTripForm = ({
       errors.fuelConsumed = 'Fuel consumed must be a valid non-negative number.';
     }
 
+    if (canRecordRevenue && actualRevenue.trim() !== '') {
+      const parsedRevenue = Number(actualRevenue);
+      if (!Number.isFinite(parsedRevenue) || parsedRevenue < 0) {
+        errors.actualRevenue = 'Actual revenue must be a valid non-negative number.';
+      }
+    }
+
     return errors;
   };
 
@@ -123,10 +136,14 @@ export const CompleteTripForm = ({
     setApiError(null);
 
     try {
-      const result = await completeTrip(trip._id, {
+      const payload = {
         finalOdometer: parsedFinalOdometer,
         fuelConsumed: Number(fuelConsumed)
-      });
+      };
+      if (canRecordRevenue && actualRevenue.trim() !== '') {
+        payload.actualRevenue = Math.round(Number(actualRevenue) * 100) / 100;
+      }
+      const result = await completeTrip(trip._id, payload);
       onSuccess(result);
     } catch (err) {
       setApiError(
@@ -286,6 +303,38 @@ export const CompleteTripForm = ({
               )}
             </div>
           </div>
+
+          {canRecordRevenue && (
+            <div>
+              <label htmlFor="complete-actual-revenue" className="block font-medium text-slate-300 mb-1.5">
+                Actual Trip Revenue (INR) <span className="text-slate-500 font-normal">(Optional)</span>
+              </label>
+              <input
+                id="complete-actual-revenue"
+                type="number"
+                min="0"
+                step="0.01"
+                value={actualRevenue}
+                onChange={(e) => {
+                  setActualRevenue(e.target.value);
+                  if (fieldErrors.actualRevenue) {
+                    setFieldErrors((prev) => ({ ...prev, actualRevenue: undefined }));
+                  }
+                  if (apiError) setApiError(null);
+                }}
+                disabled={isSubmitting}
+                placeholder="Leave blank if unbilled"
+                className={`w-full px-3.5 py-2 rounded-xl bg-slate-950/80 border font-mono text-white placeholder-slate-500 focus:outline-none focus:ring-2 ${
+                  fieldErrors.actualRevenue
+                    ? 'border-rose-500/60 focus:ring-rose-500/30'
+                    : 'border-slate-800 focus:ring-sky-500/30 focus:border-sky-500'
+                }`}
+              />
+              {fieldErrors.actualRevenue && (
+                <p className="mt-1 text-[11px] text-rose-400">{fieldErrors.actualRevenue}</p>
+              )}
+            </div>
+          )}
 
           {/* Live Actual Distance Preview */}
           <div className="rounded-xl bg-slate-950/50 border border-slate-800 p-3.5 flex items-center justify-between gap-3">

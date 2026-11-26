@@ -1,4 +1,6 @@
 import * as tripService from '../services/tripService.js';
+import { PERMISSIONS } from '../config/roles.js';
+import { AppError } from '../utils/AppError.js';
 import {
   validateTripId,
   validateCreateTripPayload,
@@ -9,6 +11,29 @@ import {
   validateEligibleVehiclesQueryParams,
   validateEligibleDriversQueryParams
 } from '../validators/tripValidator.js';
+
+const hasPermissionAny = (user, perms) => {
+  const userPerms = Array.isArray(user?.permissions) ? user.permissions : [];
+  return perms.some((p) => userPerms.includes(p));
+};
+
+const canReadRevenue = (user) =>
+  hasPermissionAny(user, [
+    PERMISSIONS.FINANCE_READ,
+    PERMISSIONS.EXPENSES_READ,
+    PERMISSIONS.REPORTS_READ
+  ]);
+
+const canWriteRevenue = (user) =>
+  hasPermissionAny(user, [PERMISSIONS.FINANCE_READ, PERMISSIONS.EXPENSES_MANAGE]);
+
+const sanitizeTripRevenueForCaller = (trip, user) => {
+  if (!trip || canReadRevenue(user)) {
+    return trip;
+  }
+  const { actualRevenue: _omitted, ...rest } = trip;
+  return rest;
+};
 
 /**
  * GET /api/trips/eligible-vehicles
@@ -67,7 +92,7 @@ export const getTrips = async (req, res, next) => {
       success: true,
       count: trips.length,
       data: {
-        trips,
+        trips: trips.map((t) => sanitizeTripRevenueForCaller(t, req.user)),
         pagination
       }
     });
@@ -88,7 +113,7 @@ export const getTripById = async (req, res, next) => {
     res.status(200).json({
       success: true,
       data: {
-        trip
+        trip: sanitizeTripRevenueForCaller(trip, req.user)
       }
     });
   } catch (error) {
@@ -168,13 +193,22 @@ export const completeTrip = async (req, res, next) => {
   try {
     const tripId = validateTripId(req.params.id);
     const completionData = validateCompleteTripPayload(req.body);
+
+    if (completionData.actualRevenue !== undefined && !canWriteRevenue(req.user)) {
+      throw new AppError(
+        'You are not authorized to record or modify trip revenue.',
+        403,
+        'FORBIDDEN'
+      );
+    }
+
     const trip = await tripService.completeTrip(tripId, completionData);
 
     res.status(200).json({
       success: true,
       message: 'Trip completed successfully.',
       data: {
-        trip
+        trip: sanitizeTripRevenueForCaller(trip, req.user)
       }
     });
   } catch (error) {

@@ -589,13 +589,14 @@ export const validateEligibleDriversQueryParams = (query = {}) => {
   return options;
 };
 
-const COMPLETE_ALLOWED_FIELDS = ['finalOdometer', 'fuelConsumed'];
+const COMPLETE_ALLOWED_FIELDS = ['finalOdometer', 'fuelConsumed', 'actualRevenue'];
 
 /**
  * Validate payload for PATCH /api/trips/:id/complete.
- * Requires explicit finite non-negative finalOdometer and fuelConsumed values.
+ * Requires explicit finite non-negative finalOdometer and fuelConsumed values,
+ * and optional finite non-negative actualRevenue.
  * @param {Object} body
- * @returns {{ finalOdometer: number, fuelConsumed: number }}
+ * @returns {{ finalOdometer: number, fuelConsumed: number, actualRevenue?: number | null }}
  */
 export const validateCompleteTripPayload = (body) => {
   if (!isPlainObject(body)) {
@@ -636,10 +637,27 @@ export const validateCompleteTripPayload = (body) => {
     );
   }
 
-  return {
+  const result = {
     finalOdometer: body.finalOdometer,
     fuelConsumed: body.fuelConsumed
   };
+
+  if (
+    Object.prototype.hasOwnProperty.call(body, 'actualRevenue') &&
+    body.actualRevenue !== undefined &&
+    body.actualRevenue !== null
+  ) {
+    if (!isFiniteNumber(body.actualRevenue) || body.actualRevenue < 0) {
+      throw new AppError(
+        'Actual revenue must be a finite non-negative number.',
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    result.actualRevenue = Math.round(body.actualRevenue * 100) / 100;
+  }
+
+  return result;
 };
 
 const CANCEL_ALLOWED_FIELDS = [

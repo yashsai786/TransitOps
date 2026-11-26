@@ -127,7 +127,9 @@ apiRouter.get('/', (req, res) => {
         charts: 'GET /api/dashboard/charts?vehicleType=&vehicleId=&startDate=&endDate=&granularity=auto'
       },
       reports: {
-        fuelEfficiency: 'GET /api/reports/fuel-efficiency?vehicleType=&vehicleId=&startDate=&endDate=&page=1&limit=20'
+        fuelEfficiency: 'GET /api/reports/fuel-efficiency?vehicleType=&vehicleId=&startDate=&endDate=&page=1&limit=20',
+        operatingCosts: 'GET /api/reports/operating-costs?vehicleType=&vehicleId=&startDate=&endDate=&page=1&limit=20',
+        vehiclePerformance: 'GET /api/reports/vehicle-performance?vehicleType=&vehicleId=&startDate=&endDate=&page=1&limit=20'
       }
     }
   });

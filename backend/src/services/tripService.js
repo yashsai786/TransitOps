@@ -647,7 +647,7 @@ const validateAndReleaseTripResourcesInSession = async ({
  * @param {string} id
  * @param {{ finalOdometer: number, fuelConsumed: number }} completionData
  */
-export const completeTrip = async (id, { finalOdometer, fuelConsumed }) => {
+export const completeTrip = async (id, { finalOdometer, fuelConsumed, actualRevenue }) => {
   const session = await mongoose.startSession();
 
   try {
@@ -673,16 +673,21 @@ export const completeTrip = async (id, { finalOdometer, fuelConsumed }) => {
       session
     });
 
+    const completionFields = {
+      status: 'Completed',
+      finalOdometer,
+      actualDistance,
+      fuelConsumed,
+      completedAt: new Date()
+    };
+    if (actualRevenue !== undefined) {
+      completionFields.actualRevenue = actualRevenue;
+    }
+
     const completedTrip = await Trip.findOneAndUpdate(
       { _id: id, status: 'Dispatched' },
       {
-        $set: {
-          status: 'Completed',
-          finalOdometer,
-          actualDistance,
-          fuelConsumed,
-          completedAt: new Date()
-        }
+        $set: completionFields
       },
       { new: true, runValidators: true, session }
     )

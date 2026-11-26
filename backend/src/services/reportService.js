@@ -2,6 +2,8 @@ import mongoose from 'mongoose';
 import Vehicle from '../models/Vehicle.js';
 import Trip from '../models/Trip.js';
 import FuelLog from '../models/FuelLog.js';
+import Expense from '../models/Expense.js';
+import MaintenanceLog from '../models/MaintenanceLog.js';
 import { PERMISSIONS } from '../config/roles.js';
 import { AppError } from '../utils/AppError.js';
 import { getApplicationTimezone } from '../utils/driverCompliance.js';
@@ -642,6 +644,938 @@ export const getFuelEfficiencyReport = async (userPermissions = [], rawQuery = {
       unit: 'km/L',
       buckets: trendBuckets
     },
+    pagination: {
+      page: query.page,
+      limit: query.limit,
+      totalRecords,
+      totalPages
+    },
+    generatedAt: new Date().toISOString()
+  };
+};
+
+const OTHER_EXPENSE_CATEGORIES = ['Toll', 'Insurance', 'Permit', 'Parking', 'Fine', 'Other'];
+const ALL_EXPENSE_CATEGORIES = [
+  'Fuel',
+  'Maintenance',
+  'Toll',
+  'Insurance',
+  'Permit',
+  'Parking',
+  'Fine',
+  'Other'
+];
+
+const FINANCIAL_SORT_FIELDS = new Set([
+  'totalOperatingCost',
+  'fuelPurchaseCost',
+  'maintenanceExpenseCost',
+  'otherOperationalExpenseCost',
+  'costPerKilometre',
+  'actualMeasuredDistance',
+  'actualRevenue',
+  'roi',
+  'operatingSurplus',
+  'acquisitionCost',
+  'registrationNumber'
+]);
+
+const toPaise = (amount) => {
+  if (!Number.isFinite(amount)) return 0;
+  return Math.round(amount * 100);
+};
+
+const fromPaise = (paise) => Math.round(paise) / 100;
+
+const parseFinancialReportQuery = (rawQuery = {}, defaultSortBy = 'totalOperatingCost') => {
+  const base = validateFuelEfficiencyQuery({
+    ...rawQuery,
+    sortBy: 'fuelEfficiency'
+  });
+
+  const sortBy =
+    rawQuery.sortBy !== undefined &&
+    rawQuery.sortBy !== null &&
+    String(rawQuery.sortBy).trim() !== ''
+      ? String(rawQuery.sortBy).trim()
+      : defaultSortBy;
+
+  if (!FINANCIAL_SORT_FIELDS.has(sortBy)) {
+    throw new AppError(
+      `Invalid sortBy '${sortBy}'. Supported fields: ${Array.from(FINANCIAL_SORT_FIELDS).join(', ')}.`,
+      400,
+      'VALIDATION_ERROR'
+    );
+  }
+
+  let granularity = base.trendGranularity;
+  if (
+    rawQuery.granularity !== undefined &&
+    rawQuery.granularity !== null &&
+    String(rawQuery.granularity).trim() !== ''
+  ) {
+    const g = String(rawQuery.granularity).trim().toLowerCase();
+    if (g !== 'auto' && g !== 'day' && g !== 'month') {
+      throw new AppError(
+        "granularity must be one of: 'auto', 'day', 'month'.",
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+    if (g !== 'auto') {
+      granularity = g;
+    }
+  }
+
+  return {
+    ...base,
+    sortBy,
+    trendGranularity: granularity
+  };
+};
+
+const evaluateFinancialReconciliation = async (vehicleIds, dateFilter) => {
+  const maintMatch = {
+    vehicle: { $in: vehicleIds },
+    status: { $in: ['Completed', 'Cancelled'] },
+    cost: { $gt: 0 }
+  };
+  if (dateFilter) {
+    maintMatch.$or = [
+      { completionDate: dateFilter },
+      { completionDate: null, cancelledAt: dateFilter },
+      { completionDate: null, cancelledAt: null, startDate: dateFilter }
+    ];
+  }
+
+  const expenseBaseMatch = {
+    vehicle: { $in: vehicleIds },
+    ...(dateFilter ? { date: dateFilter } : {})
+  };
+
+  const [eligibleMaintLogs, linkedExpenses, ambiguousMaintCount, legacyFuelCount] =
+    await Promise.all([
+      MaintenanceLog.find(maintMatch).select('_id cost vehicle').lean(),
+      Expense.find({
+        vehicle: { $in: vehicleIds },
+        sourceType: 'Maintenance',
+        sourceId: { $ne: null }
+      })
+        .select('_id sourceId amount')
+        .lean(),
+      Expense.countDocuments({
+        ...expenseBaseMatch,
+        category: 'Maintenance',
+        $or: [{ sourceType: { $ne: 'Maintenance' } }, { sourceId: null }]
+      }),
+      Expense.countDocuments({
+        ...expenseBaseMatch,
+        category: 'Fuel'
+      })
+    ]);
+
+  const linkedBySourceId = new Map();
+  let duplicateMaintenanceSourceRefs = 0;
+
+  for (const exp of linkedExpenses) {
+    const key = String(exp.sourceId);
+    const list = linkedBySourceId.get(key) || [];
+    list.push(exp);
+    linkedBySourceId.set(key, list);
+  }
+
+  for (const list of linkedBySourceId.values()) {
+    if (list.length > 1) {
+      duplicateMaintenanceSourceRefs += list.length - 1;
+    }
+  }
+
+  let missingMaintenanceExpenses = 0;
+  let inconsistentMaintenanceAmounts = 0;
+
+  for (const log of eligibleMaintLogs) {
+    const matches = linkedBySourceId.get(String(log._id));
+    if (!matches || matches.length === 0) {
+      missingMaintenanceExpenses += 1;
+      continue;
+    }
+    const primary = matches[0];
+    if (Math.abs(toPaise(primary.amount) - toPaise(log.cost)) > 1) {
+      inconsistentMaintenanceAmounts += 1;
+    }
+  }
+
+  const warnings = [];
+  if (missingMaintenanceExpenses > 0) {
+    warnings.push(
+      `${missingMaintenanceExpenses} finalized MaintenanceLog(s) with cost > 0 lack a synchronized Maintenance Expense record.`
+    );
+  }
+  if (duplicateMaintenanceSourceRefs > 0) {
+    warnings.push(
+      `${duplicateMaintenanceSourceRefs} duplicate Maintenance Expense source reference(s) detected.`
+    );
+  }
+  if (ambiguousMaintCount > 0) {
+    warnings.push(
+      `${ambiguousMaintCount} legacy/unlinked Maintenance Expense record(s) without Maintenance source metadata were excluded from verified maintenance totals to avoid double counting.`
+    );
+  }
+  if (legacyFuelCount > 0) {
+    warnings.push(
+      `${legacyFuelCount} legacy Fuel Expense record(s) were excluded from operating cost totals because FuelLog is the authoritative fuel expenditure source.`
+    );
+  }
+  if (inconsistentMaintenanceAmounts > 0) {
+    warnings.push(
+      `${inconsistentMaintenanceAmounts} Maintenance Expense record(s) have amounts differing from their linked MaintenanceLog cost.`
+    );
+  }
+
+  const isComplete =
+    missingMaintenanceExpenses === 0 &&
+    duplicateMaintenanceSourceRefs === 0 &&
+    ambiguousMaintCount === 0 &&
+    legacyFuelCount === 0 &&
+    inconsistentMaintenanceAmounts === 0;
+
+  return {
+    status: isComplete ? 'COMPLETE' : 'REQUIRES_RECONCILIATION',
+    isComplete,
+    checks: {
+      missingMaintenanceExpenses,
+      duplicateMaintenanceSourceRefs,
+      ambiguousLegacyMaintenanceExpenses: ambiguousMaintCount,
+      legacyFuelExpenses: legacyFuelCount,
+      inconsistentMaintenanceAmounts
+    },
+    warnings
+  };
+};
+
+const compareFinancialRows = (a, b, sortBy, sortOrder) => {
+  const dir = sortOrder === 'asc' ? 1 : -1;
+  if (sortBy === 'registrationNumber') {
+    return a.registrationNumber.localeCompare(b.registrationNumber) * dir;
+  }
+  const getVal = (row) => {
+    if (sortBy === 'roi') return row.roi?.percentage ?? null;
+    return row[sortBy] ?? null;
+  };
+  const valA = getVal(a);
+  const valB = getVal(b);
+  if (valA === null && valB === null) {
+    return a.registrationNumber.localeCompare(b.registrationNumber);
+  }
+  if (valA === null) return 1;
+  if (valB === null) return -1;
+  if (valA !== valB) return (valA - valB) * dir;
+  return a.registrationNumber.localeCompare(b.registrationNumber);
+};
+
+const buildFinancialAnalyticsDataset = async (userPermissions = [], rawQuery = {}, defaultSortBy) => {
+  const permSet = new Set(Array.isArray(userPermissions) ? userPermissions : []);
+  const canReadFinance =
+    permSet.has(PERMISSIONS.FINANCE_READ) || permSet.has(PERMISSIONS.EXPENSES_READ);
+
+  if (!canReadFinance && !permSet.has(PERMISSIONS.FUEL_READ)) {
+    throw new AppError(
+      'Forbidden: financial and operational expenditure permissions are required for this report.',
+      403,
+      'FORBIDDEN'
+    );
+  }
+
+  const canReadValuationAndRoi = permSet.has(PERMISSIONS.FINANCE_READ);
+  const query = parseFinancialReportQuery(rawQuery, defaultSortBy);
+
+  const vehicleMatch = {};
+  if (query.vehicleType) vehicleMatch.type = query.vehicleType;
+  if (query.vehicleObjectId) vehicleMatch._id = query.vehicleObjectId;
+
+  const matchingVehicles = await Vehicle.find(vehicleMatch)
+    .select('registrationNumber model type status acquisitionCost')
+    .lean();
+
+  const dateFilter =
+    query.rangeStartUtc && query.rangeEndUtc
+      ? { $gte: query.rangeStartUtc, $lte: query.rangeEndUtc }
+      : null;
+
+  const periodLabel =
+    query.startDate && query.endDate
+      ? `${query.startDate} to ${query.endDate}`
+      : 'All Recorded History';
+
+  if (matchingVehicles.length === 0) {
+    return {
+      query,
+      periodLabel,
+      canReadValuationAndRoi,
+      empty: true,
+      reconciliation: {
+        status: 'COMPLETE',
+        isComplete: true,
+        checks: {
+          missingMaintenanceExpenses: 0,
+          duplicateMaintenanceSourceRefs: 0,
+          ambiguousLegacyMaintenanceExpenses: 0,
+          legacyFuelExpenses: 0,
+          inconsistentMaintenanceAmounts: 0
+        },
+        warnings: []
+      },
+      vehicleRows: [],
+      categoryBreakdown: ALL_EXPENSE_CATEGORIES.map((category) => ({
+        category,
+        amount: 0,
+        recordCount: 0,
+        source:
+          category === 'Fuel'
+            ? 'FuelLog'
+            : category === 'Maintenance'
+              ? 'Expense (sourceType=Maintenance)'
+              : 'Expense'
+      })),
+      trendBuckets: [],
+      summary: {
+        totalVehiclesEvaluated: 0,
+        fuelPurchaseCost: 0,
+        maintenanceExpenseCost: 0,
+        otherOperationalExpenseCost: 0,
+        totalOperatingCost: 0,
+        totalMeasuredDistance: 0,
+        costPerKilometre: null,
+        totalRevenue: null,
+        totalAcquisitionCost: canReadValuationAndRoi ? 0 : null,
+        includedRecordCounts: {
+          fuelLogs: 0,
+          maintenanceExpenses: 0,
+          otherExpenses: 0,
+          completedTrips: 0,
+          tripsWithRevenue: 0
+        }
+      },
+      fleetRoi: {
+        calculable: false,
+        percentage: null,
+        numerator: null,
+        denominator: null,
+        includedVehicles: 0,
+        excludedVehicles: 0,
+        completenessStatus: 'NO_DATA',
+        periodLabel,
+        unavailableReason: 'No vehicles match the selected filters.',
+        formula: '((Revenue - Fuel Cost - Maintenance Cost) / Acquisition Cost) × 100',
+        scopeNote:
+          'Project-defined ROI excludes other operational costs (tolls, insurance, permits, parking, fines, other) and is not a comprehensive accounting return metric.'
+      }
+    };
+  }
+
+  const vehicleIds = matchingVehicles.map((v) => v._id);
+  const trendFormat = query.trendGranularity === 'day' ? '%Y-%m-%d' : '%Y-%m';
+
+  const fuelMatch = { vehicle: { $in: vehicleIds }, ...(dateFilter ? { date: dateFilter } : {}) };
+  const verifiedExpenseMatch = {
+    vehicle: { $in: vehicleIds },
+    ...(dateFilter ? { date: dateFilter } : {}),
+    $or: [
+      { sourceType: 'Maintenance', sourceId: { $ne: null }, category: 'Maintenance' },
+      { category: { $in: OTHER_EXPENSE_CATEGORIES } }
+    ]
+  };
+  const tripMatch = {
+    vehicle: { $in: vehicleIds },
+    status: 'Completed',
+    ...(dateFilter ? { completedAt: dateFilter } : {})
+  };
+
+  const [fuelAgg, expenseAgg, tripAgg, reconciliation] = await Promise.all([
+    FuelLog.aggregate([
+      { $match: fuelMatch },
+      {
+        $facet: {
+          byVehicle: [
+            {
+              $group: {
+                _id: '$vehicle',
+                fuelCost: { $sum: '$cost' },
+                fuelLitres: { $sum: '$liters' },
+                recordCount: { $sum: 1 }
+              }
+            }
+          ],
+          trend: [
+            {
+              $group: {
+                _id: {
+                  $dateToString: {
+                    format: trendFormat,
+                    date: '$date',
+                    timezone: query.timeZone
+                  }
+                },
+                fuelExpenditure: { $sum: '$cost' }
+              }
+            }
+          ]
+        }
+      }
+    ]),
+    Expense.aggregate([
+      { $match: verifiedExpenseMatch },
+      {
+        $facet: {
+          byVehicle: [
+            {
+              $group: {
+                _id: '$vehicle',
+                maintenanceCost: {
+                  $sum: {
+                    $cond: [{ $eq: ['$category', 'Maintenance'] }, '$amount', 0]
+                  }
+                },
+                maintenanceCount: {
+                  $sum: {
+                    $cond: [{ $eq: ['$category', 'Maintenance'] }, 1, 0]
+                  }
+                },
+                otherCost: {
+                  $sum: {
+                    $cond: [{ $in: ['$category', OTHER_EXPENSE_CATEGORIES] }, '$amount', 0]
+                  }
+                },
+                otherCount: {
+                  $sum: {
+                    $cond: [{ $in: ['$category', OTHER_EXPENSE_CATEGORIES] }, 1, 0]
+                  }
+                }
+              }
+            }
+          ],
+          byCategory: [
+            {
+              $group: {
+                _id: '$category',
+                amount: { $sum: '$amount' },
+                recordCount: { $sum: 1 }
+              }
+            }
+          ],
+          trend: [
+            {
+              $group: {
+                _id: {
+                  $dateToString: {
+                    format: trendFormat,
+                    date: '$date',
+                    timezone: query.timeZone
+                  }
+                },
+                maintenanceExpenditure: {
+                  $sum: {
+                    $cond: [{ $eq: ['$category', 'Maintenance'] }, '$amount', 0]
+                  }
+                },
+                otherExpenditure: {
+                  $sum: {
+                    $cond: [{ $in: ['$category', OTHER_EXPENSE_CATEGORIES] }, '$amount', 0]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]),
+    Trip.aggregate([
+      { $match: tripMatch },
+      {
+        $addFields: {
+          derivedDistance: BUILD_DERIVED_DISTANCE_EXPR,
+          hasRevenue: {
+            $and: [{ $isNumber: '$actualRevenue' }, { $gte: ['$actualRevenue', 0] }]
+          }
+        }
+      },
+      {
+        $facet: {
+          byVehicle: [
+            {
+              $group: {
+                _id: '$vehicle',
+                completedTrips: { $sum: 1 },
+                measuredDistance: {
+                  $sum: {
+                    $cond: [
+                      {
+                        $and: [
+                          { $ne: ['$derivedDistance', null] },
+                          { $gte: ['$derivedDistance', 0] }
+                        ]
+                      },
+                      '$derivedDistance',
+                      0
+                    ]
+                  }
+                },
+                tripsWithRevenue: { $sum: { $cond: ['$hasRevenue', 1, 0] } },
+                totalRevenue: {
+                  $sum: { $cond: ['$hasRevenue', '$actualRevenue', 0] }
+                }
+              }
+            }
+          ],
+          trend: [
+            { $match: { completedAt: { $ne: null } } },
+            {
+              $group: {
+                _id: {
+                  $dateToString: {
+                    format: trendFormat,
+                    date: '$completedAt',
+                    timezone: query.timeZone
+                  }
+                },
+                completedTrips: { $sum: 1 },
+                tripsWithRevenue: { $sum: { $cond: ['$hasRevenue', 1, 0] } },
+                revenue: {
+                  $sum: { $cond: ['$hasRevenue', '$actualRevenue', 0] }
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]),
+    evaluateFinancialReconciliation(vehicleIds, dateFilter)
+  ]);
+
+  const fuelMap = new Map(
+    (fuelAgg?.[0]?.byVehicle || []).map((r) => [String(r._id), r])
+  );
+  const expMap = new Map(
+    (expenseAgg?.[0]?.byVehicle || []).map((r) => [String(r._id), r])
+  );
+  const tripMap = new Map(
+    (tripAgg?.[0]?.byVehicle || []).map((r) => [String(r._id), r])
+  );
+
+  let fleetFuelPaise = 0;
+  let fleetMaintPaise = 0;
+  let fleetOtherPaise = 0;
+  let fleetDistance = 0;
+  let fleetFuelLogCount = 0;
+  let fleetMaintExpCount = 0;
+  let fleetOtherExpCount = 0;
+  let fleetCompletedTrips = 0;
+  let fleetTripsWithRevenue = 0;
+  let fleetAcquisitionPaise = 0;
+
+  let roiEligibleCount = 0;
+  let roiExcludedCount = 0;
+  let roiRevenuePaise = 0;
+  let roiFuelPaise = 0;
+  let roiMaintPaise = 0;
+  let roiAcqPaise = 0;
+
+  let fleetRevenueSumPaise = 0;
+
+  const vehicleRows = matchingVehicles.map((v) => {
+    const vid = String(v._id);
+    const f = fuelMap.get(vid);
+    const e = expMap.get(vid);
+    const t = tripMap.get(vid);
+
+    const fuelPaise = toPaise(f?.fuelCost || 0);
+    const maintPaise = toPaise(e?.maintenanceCost || 0);
+    const otherPaise = toPaise(e?.otherCost || 0);
+    const totalOpPaise = fuelPaise + maintPaise + otherPaise;
+
+    const acqCost = Number.isFinite(v.acquisitionCost) ? v.acquisitionCost : 0;
+    const acqPaise = toPaise(acqCost);
+    const measuredDist = roundTo(t?.measuredDistance || 0, 2) ?? 0;
+
+    const completedTrips = t?.completedTrips || 0;
+    const tripsWithRevenue = t?.tripsWithRevenue || 0;
+    const revenueCompleteForScope =
+      completedTrips > 0 && tripsWithRevenue === completedTrips;
+    const vehicleRevenuePaise = toPaise(t?.totalRevenue || 0);
+
+    fleetFuelPaise += fuelPaise;
+    fleetMaintPaise += maintPaise;
+    fleetOtherPaise += otherPaise;
+    fleetDistance += measuredDist;
+    fleetFuelLogCount += f?.recordCount || 0;
+    fleetMaintExpCount += e?.maintenanceCount || 0;
+    fleetOtherExpCount += e?.otherCount || 0;
+    fleetCompletedTrips += completedTrips;
+    fleetTripsWithRevenue += tripsWithRevenue;
+    fleetAcquisitionPaise += acqPaise;
+    if (tripsWithRevenue > 0) {
+      fleetRevenueSumPaise += vehicleRevenuePaise;
+    }
+
+    const fuelPurchaseCost = fromPaise(fuelPaise);
+    const maintenanceExpenseCost = fromPaise(maintPaise);
+    const otherOperationalExpenseCost = fromPaise(otherPaise);
+    const totalOperatingCost = fromPaise(totalOpPaise);
+    const costPerKilometre =
+      measuredDist > 0 ? roundTo(totalOperatingCost / measuredDist, 2) : null;
+
+    const actualRevenue = canReadValuationAndRoi
+      ? revenueCompleteForScope
+        ? fromPaise(vehicleRevenuePaise)
+        : null
+      : null;
+
+    let roiUnavailableReason = null;
+    if (!canReadValuationAndRoi) {
+      roiUnavailableReason = 'Financial permission required to view vehicle ROI.';
+    } else if (acqPaise <= 0) {
+      roiUnavailableReason = 'Vehicle acquisitionCost must be greater than zero.';
+    } else if (completedTrips === 0) {
+      roiUnavailableReason = 'No completed trips recorded in selected scope.';
+    } else if (!revenueCompleteForScope) {
+      roiUnavailableReason = `Missing actualRevenue on ${completedTrips - tripsWithRevenue} of ${completedTrips} completed trip(s).`;
+    } else if (!reconciliation.isComplete) {
+      roiUnavailableReason = 'Financial reconciliation required before ROI can be certified.';
+    }
+
+    const roiCalculable = Boolean(canReadValuationAndRoi && !roiUnavailableReason);
+    let roiPayload = null;
+    let operatingSurplus = null;
+    let operatingMargin = null;
+
+    if (canReadValuationAndRoi) {
+      if (roiCalculable) {
+        roiEligibleCount += 1;
+        roiRevenuePaise += vehicleRevenuePaise;
+        roiFuelPaise += fuelPaise;
+        roiMaintPaise += maintPaise;
+        roiAcqPaise += acqPaise;
+
+        const numeratorPaise = vehicleRevenuePaise - fuelPaise - maintPaise;
+        const numerator = fromPaise(numeratorPaise);
+        const denominator = fromPaise(acqPaise);
+        roiPayload = {
+          calculable: true,
+          percentage: roundTo((numerator / denominator) * 100, 2),
+          numerator,
+          denominator,
+          periodLabel,
+          unavailableReason: null
+        };
+      } else {
+        roiExcludedCount += 1;
+        roiPayload = {
+          calculable: false,
+          percentage: null,
+          numerator: null,
+          denominator: acqPaise > 0 ? fromPaise(acqPaise) : null,
+          periodLabel,
+          unavailableReason: roiUnavailableReason
+        };
+      }
+
+      if (revenueCompleteForScope) {
+        operatingSurplus = fromPaise(vehicleRevenuePaise - totalOpPaise);
+        operatingMargin =
+          vehicleRevenuePaise > 0
+            ? roundTo((operatingSurplus / fromPaise(vehicleRevenuePaise)) * 100, 2)
+            : null;
+      }
+    }
+
+    return {
+      vehicleId: vid,
+      registrationNumber: v.registrationNumber,
+      model: v.model,
+      type: v.type,
+      status: v.status,
+      ...(canReadValuationAndRoi ? { acquisitionCost: fromPaise(acqPaise) } : {}),
+      fuelPurchaseCost,
+      maintenanceExpenseCost,
+      otherOperationalExpenseCost,
+      totalOperatingCost,
+      actualMeasuredDistance: measuredDist,
+      costPerKilometre,
+      completedTrips,
+      tripsWithRevenue,
+      ...(canReadValuationAndRoi
+        ? {
+            actualRevenue,
+            roi: roiPayload,
+            operatingSurplus,
+            operatingMargin
+          }
+        : {})
+    };
+  });
+
+  vehicleRows.sort((a, b) => compareFinancialRows(a, b, query.sortBy, query.sortOrder));
+
+  const categoryMap = new Map(
+    (expenseAgg?.[0]?.byCategory || []).map((c) => [c._id, c])
+  );
+  const categoryBreakdown = ALL_EXPENSE_CATEGORIES.map((category) => {
+    if (category === 'Fuel') {
+      return {
+        category,
+        amount: fromPaise(fleetFuelPaise),
+        recordCount: fleetFuelLogCount,
+        source: 'FuelLog'
+      };
+    }
+    const row = categoryMap.get(category);
+    return {
+      category,
+      amount: fromPaise(toPaise(row?.amount || 0)),
+      recordCount: row?.recordCount || 0,
+      source: category === 'Maintenance' ? 'Expense (sourceType=Maintenance)' : 'Expense'
+    };
+  });
+
+  // Merge trend periods across FuelLog, Expense, and Trip revenue
+  const trendMap = new Map();
+  const ensurePeriod = (period) => {
+    if (!trendMap.has(period)) {
+      trendMap.set(period, {
+        period,
+        fuelPaise: 0,
+        maintPaise: 0,
+        otherPaise: 0,
+        completedTrips: 0,
+        tripsWithRevenue: 0,
+        revenuePaise: 0
+      });
+    }
+    return trendMap.get(period);
+  };
+
+  for (const r of fuelAgg?.[0]?.trend || []) {
+    if (!r._id) continue;
+    ensurePeriod(r._id).fuelPaise += toPaise(r.fuelExpenditure || 0);
+  }
+  for (const r of expenseAgg?.[0]?.trend || []) {
+    if (!r._id) continue;
+    const item = ensurePeriod(r._id);
+    item.maintPaise += toPaise(r.maintenanceExpenditure || 0);
+    item.otherPaise += toPaise(r.otherExpenditure || 0);
+  }
+  for (const r of tripAgg?.[0]?.trend || []) {
+    if (!r._id) continue;
+    const item = ensurePeriod(r._id);
+    item.completedTrips += r.completedTrips || 0;
+    item.tripsWithRevenue += r.tripsWithRevenue || 0;
+    item.revenuePaise += toPaise(r.revenue || 0);
+  }
+
+  const trendBuckets = Array.from(trendMap.values())
+    .sort((a, b) => a.period.localeCompare(b.period))
+    .map((b) => {
+      const fuelExpenditure = fromPaise(b.fuelPaise);
+      const maintenanceExpenditure = fromPaise(b.maintPaise);
+      const otherExpenditure = fromPaise(b.otherPaise);
+      const hasCompleteRevenue =
+        canReadValuationAndRoi && b.completedTrips > 0 && b.tripsWithRevenue === b.completedTrips;
+
+      return {
+        period: b.period,
+        fuelExpenditure,
+        maintenanceExpenditure,
+        otherExpenditure,
+        totalOperatingCost: fromPaise(b.fuelPaise + b.maintPaise + b.otherPaise),
+        ...(canReadValuationAndRoi
+          ? {
+              revenue: hasCompleteRevenue ? fromPaise(b.revenuePaise) : null,
+              revenueCoverageComplete: hasCompleteRevenue
+            }
+          : {})
+      };
+    });
+
+  const fleetFuelCost = fromPaise(fleetFuelPaise);
+  const fleetMaintCost = fromPaise(fleetMaintPaise);
+  const fleetOtherCost = fromPaise(fleetOtherPaise);
+  const fleetTotalOpCost = fromPaise(fleetFuelPaise + fleetMaintPaise + fleetOtherPaise);
+  const roundedFleetDist = roundTo(fleetDistance, 2) ?? 0;
+
+  let fleetRoi = null;
+  if (canReadValuationAndRoi) {
+    const allVehiclesEligible = roiEligibleCount > 0 && roiExcludedCount === 0;
+    if (allVehiclesEligible && roiAcqPaise > 0) {
+      const num = fromPaise(roiRevenuePaise - roiFuelPaise - roiMaintPaise);
+      const den = fromPaise(roiAcqPaise);
+      fleetRoi = {
+        calculable: true,
+        percentage: roundTo((num / den) * 100, 2),
+        numerator: num,
+        denominator: den,
+        includedVehicles: roiEligibleCount,
+        excludedVehicles: roiExcludedCount,
+        completenessStatus: 'COMPLETE',
+        periodLabel,
+        unavailableReason: null,
+        formula: '((Revenue - Fuel Cost - Maintenance Cost) / Acquisition Cost) × 100',
+        scopeNote:
+          'Project-defined ROI excludes other operational costs and is not a comprehensive accounting return metric.'
+      };
+    } else {
+      fleetRoi = {
+        calculable: false,
+        percentage: null,
+        numerator: null,
+        denominator: roiAcqPaise > 0 ? fromPaise(roiAcqPaise) : null,
+        includedVehicles: roiEligibleCount,
+        excludedVehicles: roiExcludedCount,
+        completenessStatus: roiEligibleCount === 0 ? 'INSUFFICIENT_DATA' : 'PARTIAL',
+        periodLabel,
+        unavailableReason:
+          roiEligibleCount === 0
+            ? 'No vehicles satisfy acquisition cost, complete revenue coverage, and reconciliation requirements.'
+            : `${roiExcludedCount} of ${matchingVehicles.length} vehicle(s) lack complete financial/revenue data; fleet-wide ROI is withheld rather than silently excluding incomplete vehicles.`,
+        formula: '((Revenue - Fuel Cost - Maintenance Cost) / Acquisition Cost) × 100',
+        scopeNote:
+          'Project-defined ROI excludes other operational costs and is not a comprehensive accounting return metric.'
+      };
+    }
+  }
+
+  const fleetRevenueComplete =
+    canReadValuationAndRoi &&
+    fleetCompletedTrips > 0 &&
+    fleetTripsWithRevenue === fleetCompletedTrips;
+
+  return {
+    query,
+    periodLabel,
+    canReadValuationAndRoi,
+    empty: false,
+    reconciliation,
+    vehicleRows,
+    categoryBreakdown,
+    trendBuckets,
+    summary: {
+      totalVehiclesEvaluated: matchingVehicles.length,
+      fuelPurchaseCost: fleetFuelCost,
+      maintenanceExpenseCost: fleetMaintCost,
+      otherOperationalExpenseCost: fleetOtherCost,
+      totalOperatingCost: fleetTotalOpCost,
+      totalMeasuredDistance: roundedFleetDist,
+      costPerKilometre:
+        roundedFleetDist > 0 ? roundTo(fleetTotalOpCost / roundedFleetDist, 2) : null,
+      totalRevenue: fleetRevenueComplete ? fromPaise(fleetRevenueSumPaise) : null,
+      totalAcquisitionCost: canReadValuationAndRoi ? fromPaise(fleetAcquisitionPaise) : null,
+      includedRecordCounts: {
+        fuelLogs: fleetFuelLogCount,
+        maintenanceExpenses: fleetMaintExpCount,
+        otherExpenses: fleetOtherExpCount,
+        completedTrips: fleetCompletedTrips,
+        tripsWithRevenue: fleetTripsWithRevenue
+      }
+    },
+    fleetRoi
+  };
+};
+
+/**
+ * GET /api/reports/operating-costs
+ */
+export const getOperatingCostsReport = async (userPermissions = [], rawQuery = {}) => {
+  const dataset = await buildFinancialAnalyticsDataset(
+    userPermissions,
+    rawQuery,
+    'totalOperatingCost'
+  );
+  const { query } = dataset;
+  const totalRecords = dataset.vehicleRows.length;
+  const totalPages = Math.ceil(totalRecords / query.limit);
+  const offset = (query.page - 1) * query.limit;
+  const paginatedVehicles = dataset.vehicleRows.slice(offset, offset + query.limit);
+
+  return {
+    appliedFilters: {
+      vehicleType: query.vehicleType,
+      vehicleId: query.vehicleId,
+      startDate: query.startDate,
+      endDate: query.endDate,
+      granularity: dataset.query.trendGranularity,
+      timezone: query.timeZone,
+      sortBy: query.sortBy,
+      sortOrder: query.sortOrder
+    },
+    dateSemantics: {
+      fuelPurchases: 'Filtered by FuelLog.date (authoritative fuel purchase expenditure).',
+      expenses:
+        'Filtered by Expense.date (verified Maintenance source expenses + manual Toll/Insurance/Permit/Parking/Fine/Other).',
+      trips:
+        'Filtered by Trip.completedAt. Period fuel purchases may differ from fuel consumed during that period.'
+    },
+    summary: {
+      ...dataset.summary,
+      currency: 'INR',
+      costPerKilometreLabel: 'Recorded operating expenditure per measured kilometre',
+      costPerKilometreNote:
+        'Period-based fuel purchase expenditure may not match fuel physically consumed on trips completed within the same window.'
+    },
+    categoryBreakdown: dataset.categoryBreakdown,
+    reconciliation: dataset.reconciliation,
+    vehicles: paginatedVehicles,
+    trends: {
+      granularity: query.trendGranularity,
+      timezone: query.timeZone,
+      currency: 'INR',
+      buckets: dataset.trendBuckets
+    },
+    pagination: {
+      page: query.page,
+      limit: query.limit,
+      totalRecords,
+      totalPages
+    },
+    generatedAt: new Date().toISOString()
+  };
+};
+
+/**
+ * GET /api/reports/vehicle-performance
+ */
+export const getVehiclePerformanceReport = async (userPermissions = [], rawQuery = {}) => {
+  const dataset = await buildFinancialAnalyticsDataset(userPermissions, rawQuery, 'roi');
+  if (!dataset.canReadValuationAndRoi) {
+    throw new AppError(
+      'Forbidden: finance:read permission is required for vehicle ROI and profitability analytics.',
+      403,
+      'FORBIDDEN'
+    );
+  }
+
+  const { query } = dataset;
+  const totalRecords = dataset.vehicleRows.length;
+  const totalPages = Math.ceil(totalRecords / query.limit);
+  const offset = (query.page - 1) * query.limit;
+  const paginatedVehicles = dataset.vehicleRows.slice(offset, offset + query.limit);
+
+  return {
+    appliedFilters: {
+      vehicleType: query.vehicleType,
+      vehicleId: query.vehicleId,
+      startDate: query.startDate,
+      endDate: query.endDate,
+      periodLabel: dataset.periodLabel,
+      timezone: query.timeZone,
+      sortBy: query.sortBy,
+      sortOrder: query.sortOrder
+    },
+    fleetRoi: dataset.fleetRoi,
+    summary: {
+      ...dataset.summary,
+      currency: 'INR'
+    },
+    reconciliation: dataset.reconciliation,
+    vehicles: paginatedVehicles,
     pagination: {
       page: query.page,
       limit: query.limit,

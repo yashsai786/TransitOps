@@ -148,6 +148,12 @@ const tripSchema = new mongoose.Schema(
       default: 0,
       min: [0, 'Fuel consumed cannot be negative']
     },
+    // Optional actual trip revenue in INR (null when unrecorded; never defaulted to zero)
+    actualRevenue: {
+      type: Number,
+      default: null,
+      min: [0, 'Actual revenue cannot be negative']
+    },
     dispatchedAt: {
       type: Date,
       default: null
