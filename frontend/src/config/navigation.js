@@ -91,7 +91,7 @@ export const NAV_ITEMS = [
     icon: BarChart3,
     anyPermissions: ['reports:read', 'finance:read'],
     exactMatch: false,
-    implemented: false
+    implemented: true
   }
 ];
 
