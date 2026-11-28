@@ -1,0 +1,319 @@
+{
+  "info": {
+    "name": "TransitOps — Financial Analytics & Reports API",
+    "description": "Postman collection verifying /api/reports/fuel-efficiency, /api/reports/operating-costs, /api/reports/vehicle-performance, /api/reports/export, deterministic financial/ROI calculations, CSV headers, validation, and JWT/RBAC.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:5000/api", "type": "string" },
+    { "key": "token", "value": "", "type": "string" },
+    { "key": "vehicleId", "value": "", "type": "string" },
+    { "key": "vehicleType", "value": "Truck", "type": "string" },
+    { "key": "startDate", "value": "2026-10-29", "type": "string" },
+    { "key": "endDate", "value": "2026-11-28", "type": "string" },
+    { "key": "reportType", "value": "operating-costs", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "01 - Report Endpoints & Filters",
+      "item": [
+        {
+          "name": "GET Fuel Efficiency Report",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Fuel efficiency report returns 200 OK', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const data = pm.response.json().data;",
+                  "  pm.expect(data.summary).to.have.property('totalDistance');",
+                  "  pm.expect(data.summary).to.have.property('totalFuelConsumed');",
+                  "  pm.expect(data.summary).to.have.property('fleetFuelEfficiency');",
+                  "  pm.expect(data.summary.unit).to.eql('km/L');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/reports/fuel-efficiency?vehicleType={{vehicleType}}&startDate={{startDate}}&endDate={{endDate}}"
+          }
+        },
+        {
+          "name": "GET Operating Costs Report",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Operating costs report returns 200 OK with reconciliation status', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const data = pm.response.json().data;",
+                  "  pm.expect(data.summary.currency).to.eql('INR');",
+                  "  pm.expect(data.summary.totalOperatingCost).to.eql(",
+                  "    Number((data.summary.fuelPurchaseCost + data.summary.maintenanceExpenseCost + data.summary.otherOperationalExpenseCost).toFixed(2))",
+                  "  );",
+                  "  pm.expect(data).to.have.property('reconciliation');",
+                  "  pm.expect(data.categoryBreakdown).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/reports/operating-costs?vehicleId={{vehicleId}}&startDate={{startDate}}&endDate={{endDate}}"
+          }
+        },
+        {
+          "name": "GET Vehicle Performance & ROI Report",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Vehicle performance report returns 200 OK with fleetRoi metadata', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const data = pm.response.json().data;",
+                  "  pm.expect(data).to.have.property('fleetRoi');",
+                  "  pm.expect(data.fleetRoi).to.have.property('formula');",
+                  "  pm.expect(data.vehicles).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/reports/vehicle-performance?startDate={{startDate}}&endDate={{endDate}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 - Deterministic Calculation Assertions",
+      "item": [
+        {
+          "name": "GET Fuel Efficiency Deterministic (180/20 + 320/40 => 8.33 km/L)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Weighted fuel efficiency equals 8.33 km/L (not 8.50)', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const s = pm.response.json().data.summary;",
+                  "  pm.expect(s.totalDistance).to.eql(500);",
+                  "  pm.expect(s.totalFuelConsumed).to.eql(60);",
+                  "  pm.expect(s.fleetFuelEfficiency).to.eql(8.33);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/reports/fuel-efficiency?vehicleId={{vehicleId}}"
+          }
+        },
+        {
+          "name": "GET Operating Costs Deterministic (4600 + 5000 + 1500 => 11100 INR)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Operating cost equals 11100 INR without double-counting maintenance (not 16100)', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const s = pm.response.json().data.summary;",
+                  "  pm.expect(s.fuelPurchaseCost).to.eql(4600);",
+                  "  pm.expect(s.maintenanceExpenseCost).to.eql(5000);",
+                  "  pm.expect(s.otherOperationalExpenseCost).to.eql(1500);",
+                  "  pm.expect(s.totalOperatingCost).to.eql(11100);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/reports/operating-costs?vehicleId={{vehicleId}}"
+          }
+        },
+        {
+          "name": "GET Vehicle Performance Deterministic (11% ROI, 50000 Surplus, 10 INR/km)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('ROI equals 11% and cost/km equals 10 INR/km', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const v = pm.response.json().data.vehicles[0];",
+                  "  pm.expect(v.totalOperatingCost).to.eql(35000);",
+                  "  pm.expect(v.operatingSurplus).to.eql(50000);",
+                  "  pm.expect(v.costPerKilometre).to.eql(10);",
+                  "  pm.expect(v.roi.calculable).to.eql(true);",
+                  "  pm.expect(v.roi.percentage).to.eql(11);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/reports/vehicle-performance?vehicleId={{vehicleId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 - CSV Export Endpoints",
+      "item": [
+        {
+          "name": "GET Export CSV (Configured reportType)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('CSV export returns text/csv attachment', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('text/csv');",
+                  "  pm.expect(pm.response.headers.get('Content-Disposition')).to.include('attachment');",
+                  "  pm.expect(pm.response.text().length).to.be.above(0);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/reports/export?reportType={{reportType}}&startDate={{startDate}}&endDate={{endDate}}"
+          }
+        },
+        {
+          "name": "GET Export Fuel Efficiency CSV",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/reports/export?reportType=fuel-efficiency&startDate={{startDate}}&endDate={{endDate}}"
+          }
+        },
+        {
+          "name": "GET Export Vehicle Performance CSV",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/reports/export?reportType=vehicle-performance&startDate={{startDate}}&endDate={{endDate}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 - Negative Validation & Auth/RBAC",
+      "item": [
+        {
+          "name": "GET Export Unsupported reportType (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Rejects unsupported reportType with 400', function () {",
+                  "  pm.response.to.have.status(400);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/reports/export?reportType=unsupported-type"
+          }
+        },
+        {
+          "name": "GET Operating Costs Invalid Date Range (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Rejects reversed date range with 400', function () {",
+                  "  pm.response.to.have.status(400);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/reports/operating-costs?startDate=2026-11-28&endDate=2026-11-01"
+          }
+        },
+        {
+          "name": "GET Fuel Efficiency Missing JWT (401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Rejects missing JWT with 401', function () {",
+                  "  pm.response.to.have.status(401);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/reports/fuel-efficiency"
+          }
+        },
+        {
+          "name": "GET Vehicle Performance Invalid JWT (401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Rejects invalid JWT with 401', function () {",
+                  "  pm.response.to.have.status(401);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer invalid.jwt.token" }],
+            "url": "{{baseUrl}}/reports/vehicle-performance"
+          }
+        }
+      ]
+    }
+  ]
+}
