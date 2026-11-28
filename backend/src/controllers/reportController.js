@@ -82,3 +82,29 @@ export const getVehiclePerformanceReport = async (req, res, next) => {
     next(error);
   }
 };
+
+/**
+ * GET /api/reports/export?reportType=fuel-efficiency|operating-costs|vehicle-performance
+ * Stream sanitized UTF-8 CSV download for the complete filtered dataset.
+ */
+export const exportReport = async (req, res, next) => {
+  try {
+    const userPermissions = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
+    const { filename, csv } = await reportService.exportReportCsv(userPermissions, {
+      reportType: req.query?.reportType,
+      vehicleId: req.query?.vehicleId,
+      vehicleType: req.query?.vehicleType,
+      startDate: req.query?.startDate,
+      endDate: req.query?.endDate,
+      sortBy: req.query?.sortBy,
+      sortOrder: req.query?.sortOrder
+    });
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).send(csv);
+  } catch (error) {
+    next(error);
+  }
+};

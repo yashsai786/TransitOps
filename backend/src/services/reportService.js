@@ -7,6 +7,7 @@ import MaintenanceLog from '../models/MaintenanceLog.js';
 import { PERMISSIONS } from '../config/roles.js';
 import { AppError } from '../utils/AppError.js';
 import { getApplicationTimezone } from '../utils/driverCompliance.js';
+import { serializeCsv, sanitizeCsvText, formatCsvNumber } from '../utils/csvExport.js';
 
 const VEHICLE_TYPES = Vehicle.schema.path('type')?.enumValues || [
   'Truck',
@@ -1050,7 +1051,13 @@ const buildFinancialAnalyticsDataset = async (userPermissions = [], rawQuery = {
                   $sum: {
                     $cond: [{ $in: ['$category', OTHER_EXPENSE_CATEGORIES] }, 1, 0]
                   }
-                }
+                },
+                tollCost: { $sum: { $cond: [{ $eq: ['$category', 'Toll'] }, '$amount', 0] } },
+                insuranceCost: { $sum: { $cond: [{ $eq: ['$category', 'Insurance'] }, '$amount', 0] } },
+                permitCost: { $sum: { $cond: [{ $eq: ['$category', 'Permit'] }, '$amount', 0] } },
+                parkingCost: { $sum: { $cond: [{ $eq: ['$category', 'Parking'] }, '$amount', 0] } },
+                fineCost: { $sum: { $cond: [{ $eq: ['$category', 'Fine'] }, '$amount', 0] } },
+                otherMiscCost: { $sum: { $cond: [{ $eq: ['$category', 'Other'] }, '$amount', 0] } }
               }
             }
           ],
@@ -1299,6 +1306,14 @@ const buildFinancialAnalyticsDataset = async (userPermissions = [], rawQuery = {
       maintenanceExpenseCost,
       otherOperationalExpenseCost,
       totalOperatingCost,
+      categoryCosts: {
+        Toll: fromPaise(toPaise(e?.tollCost || 0)),
+        Insurance: fromPaise(toPaise(e?.insuranceCost || 0)),
+        Permit: fromPaise(toPaise(e?.permitCost || 0)),
+        Parking: fromPaise(toPaise(e?.parkingCost || 0)),
+        Fine: fromPaise(toPaise(e?.fineCost || 0)),
+        Other: fromPaise(toPaise(e?.otherMiscCost || 0))
+      },
       actualMeasuredDistance: measuredDist,
       costPerKilometre,
       completedTrips,
@@ -1583,5 +1598,271 @@ export const getVehiclePerformanceReport = async (userPermissions = [], rawQuery
       totalPages
     },
     generatedAt: new Date().toISOString()
+  };
+};
+
+const VALID_EXPORT_TYPES = new Set([
+  'fuel-efficiency',
+  'operating-costs',
+  'vehicle-performance'
+]);
+const MAX_EXPORT_ROWS = 5000;
+const EXPORT_QUERY_LIMIT = 100;
+
+const fetchAllReportPages = async (fetchFn, userPermissions, baseQuery) => {
+  const firstPage = await fetchFn(userPermissions, {
+    ...baseQuery,
+    page: 1,
+    limit: EXPORT_QUERY_LIMIT
+  });
+
+  const totalRecords = firstPage?.pagination?.totalRecords ?? firstPage?.vehicles?.length ?? 0;
+  if (totalRecords > MAX_EXPORT_ROWS) {
+    throw new AppError(
+      `Export dataset (${totalRecords} rows) exceeds the maximum export limit of ${MAX_EXPORT_ROWS} rows. Please narrow your vehicle or date range filters.`,
+      400,
+      'EXPORT_LIMIT_EXCEEDED'
+    );
+  }
+
+  const allVehicles = [...(firstPage?.vehicles || [])];
+  const totalPages = firstPage?.pagination?.totalPages || 1;
+
+  for (let p = 2; p <= totalPages; p += 1) {
+    const nextPage = await fetchFn(userPermissions, {
+      ...baseQuery,
+      page: p,
+      limit: EXPORT_QUERY_LIMIT
+    });
+    if (Array.isArray(nextPage?.vehicles)) {
+      allVehicles.push(...nextPage.vehicles);
+    }
+  }
+
+  return { firstPage, allVehicles };
+};
+
+const buildExportFilename = (reportType, appliedFilters, timeZone) => {
+  const start = appliedFilters?.startDate;
+  const end = appliedFilters?.endDate;
+  let periodTag;
+  if (start && end) {
+    if (start.slice(0, 7) === end.slice(0, 7) && start.endsWith('-01')) {
+      periodTag = start.slice(0, 7);
+    } else {
+      periodTag = `${start}_to_${end}`;
+    }
+  } else {
+    periodTag = `all-history_${formatDateKeyInTimezone(new Date(), timeZone)}`;
+  }
+  const safeTag = periodTag.replace(/[^a-zA-Z0-9_-]/g, '');
+  return `transitops-${reportType}-${safeTag}.csv`;
+};
+
+/**
+ * Generate a sanitized, formula-injection-safe UTF-8 CSV export for the requested reportType,
+ * reusing exact report calculations across the complete filtered dataset.
+ */
+export const exportReportCsv = async (userPermissions = [], rawQuery = {}) => {
+  const reportType = String(rawQuery?.reportType || '').trim();
+  if (!VALID_EXPORT_TYPES.has(reportType)) {
+    throw new AppError(
+      `Unsupported reportType '${reportType || 'empty'}'. Supported types: fuel-efficiency, operating-costs, vehicle-performance.`,
+      400,
+      'VALIDATION_ERROR'
+    );
+  }
+
+  const baseFilters = {
+    vehicleId: rawQuery?.vehicleId,
+    vehicleType: rawQuery?.vehicleType,
+    startDate: rawQuery?.startDate,
+    endDate: rawQuery?.endDate,
+    sortBy: rawQuery?.sortBy,
+    sortOrder: rawQuery?.sortOrder
+  };
+
+  if (reportType === 'fuel-efficiency') {
+    const { firstPage, allVehicles } = await fetchAllReportPages(
+      getFuelEfficiencyReport,
+      userPermissions,
+      baseFilters
+    );
+
+    const headers = [
+      'Vehicle ID',
+      'Registration Number',
+      'Vehicle Model',
+      'Vehicle Type',
+      'Completed Trips',
+      'Eligible Trips',
+      'Excluded Trips',
+      'Actual Measured Distance (km)',
+      'Fuel Consumed (L)',
+      'Fuel Efficiency (km/L)',
+      'Data Availability Status'
+    ];
+
+    const rows = allVehicles.map((v) => {
+      const available = v.fuelEfficiency !== null && v.fuelEfficiency !== undefined;
+      return [
+        sanitizeCsvText(v.vehicleId),
+        sanitizeCsvText(v.registrationNumber),
+        sanitizeCsvText(v.model),
+        sanitizeCsvText(v.type),
+        formatCsvNumber(v.completedTrips),
+        formatCsvNumber(v.eligibleTrips),
+        formatCsvNumber(v.excludedTrips),
+        formatCsvNumber(v.totalDistance),
+        formatCsvNumber(v.totalFuelConsumed),
+        formatCsvNumber(v.fuelEfficiency),
+        sanitizeCsvText(available ? 'AVAILABLE' : 'UNAVAILABLE')
+      ];
+    });
+
+    return {
+      filename: buildExportFilename(
+        reportType,
+        firstPage?.appliedFilters,
+        firstPage?.appliedFilters?.timezone || getApplicationTimezone()
+      ),
+      csv: serializeCsv(headers, rows),
+      rowCount: rows.length
+    };
+  }
+
+  if (reportType === 'operating-costs') {
+    const { firstPage, allVehicles } = await fetchAllReportPages(
+      getOperatingCostsReport,
+      userPermissions,
+      baseFilters
+    );
+
+    const periodLabel =
+      firstPage?.appliedFilters?.startDate && firstPage?.appliedFilters?.endDate
+        ? `${firstPage.appliedFilters.startDate} to ${firstPage.appliedFilters.endDate}`
+        : 'All Recorded History';
+    const completenessStatus = firstPage?.reconciliation?.status || 'COMPLETE';
+
+    const headers = [
+      'Vehicle ID',
+      'Registration Number',
+      'Fuel Expenditure',
+      'Maintenance Expenditure',
+      'Toll Expenditure',
+      'Insurance Expenditure',
+      'Permit Expenditure',
+      'Parking Expenditure',
+      'Fine Expenditure',
+      'Other Expenditure',
+      'Total Operating Expenditure',
+      'Currency',
+      'Reporting Period',
+      'Data Completeness Status'
+    ];
+
+    const rows = allVehicles.map((v) => {
+      const cats = v.categoryCosts || {};
+      return [
+        sanitizeCsvText(v.vehicleId),
+        sanitizeCsvText(v.registrationNumber),
+        formatCsvNumber(v.fuelPurchaseCost),
+        formatCsvNumber(v.maintenanceExpenseCost),
+        formatCsvNumber(cats.Toll ?? 0),
+        formatCsvNumber(cats.Insurance ?? 0),
+        formatCsvNumber(cats.Permit ?? 0),
+        formatCsvNumber(cats.Parking ?? 0),
+        formatCsvNumber(cats.Fine ?? 0),
+        formatCsvNumber(cats.Other ?? 0),
+        formatCsvNumber(v.totalOperatingCost),
+        sanitizeCsvText('INR'),
+        sanitizeCsvText(periodLabel),
+        sanitizeCsvText(completenessStatus)
+      ];
+    });
+
+    return {
+      filename: buildExportFilename(
+        reportType,
+        firstPage?.appliedFilters,
+        firstPage?.appliedFilters?.timezone || getApplicationTimezone()
+      ),
+      csv: serializeCsv(headers, rows),
+      rowCount: rows.length
+    };
+  }
+
+  // vehicle-performance: reuse getVehiclePerformanceReport + getFuelEfficiencyReport
+  const [{ firstPage, allVehicles }, { allVehicles: fuelVehicles }] = await Promise.all([
+    fetchAllReportPages(getVehiclePerformanceReport, userPermissions, baseFilters),
+    fetchAllReportPages(getFuelEfficiencyReport, userPermissions, {
+      ...baseFilters,
+      sortBy: 'fuelEfficiency'
+    })
+  ]);
+
+  const fuelByVehicle = new Map(fuelVehicles.map((fv) => [fv.vehicleId, fv]));
+  const completenessStatus = firstPage?.reconciliation?.status || 'COMPLETE';
+
+  const headers = [
+    'Vehicle ID',
+    'Registration Number',
+    'Vehicle Model',
+    'Vehicle Type',
+    'Acquisition Cost',
+    'Actual Measured Distance (km)',
+    'Fuel Consumed (L)',
+    'Fuel Efficiency (km/L)',
+    'Fuel Expenditure',
+    'Maintenance Expenditure',
+    'Other Operational Expenditure',
+    'Total Operating Expenditure',
+    'Cost per Kilometre',
+    'Currency',
+    'Actual Revenue',
+    'Project-Defined ROI (%)',
+    'Operating Surplus',
+    'Data Completeness Status'
+  ];
+
+  const rows = allVehicles.map((v) => {
+    const fuel = fuelByVehicle.get(v.vehicleId);
+    const vehicleCompleteness =
+      completenessStatus !== 'COMPLETE'
+        ? completenessStatus
+        : v.roi?.calculable
+          ? 'COMPLETE'
+          : 'INCOMPLETE_MEASUREMENTS';
+
+    return [
+      sanitizeCsvText(v.vehicleId),
+      sanitizeCsvText(v.registrationNumber),
+      sanitizeCsvText(v.model),
+      sanitizeCsvText(v.type),
+      formatCsvNumber(v.acquisitionCost),
+      formatCsvNumber(v.actualMeasuredDistance),
+      formatCsvNumber(fuel?.totalFuelConsumed ?? null),
+      formatCsvNumber(fuel?.fuelEfficiency ?? null),
+      formatCsvNumber(v.fuelPurchaseCost),
+      formatCsvNumber(v.maintenanceExpenseCost),
+      formatCsvNumber(v.otherOperationalExpenseCost),
+      formatCsvNumber(v.totalOperatingCost),
+      formatCsvNumber(v.costPerKilometre),
+      sanitizeCsvText('INR'),
+      formatCsvNumber(v.actualRevenue),
+      formatCsvNumber(v.roi?.calculable ? v.roi.percentage : null),
+      formatCsvNumber(v.operatingSurplus),
+      sanitizeCsvText(vehicleCompleteness)
+    ];
+  });
+
+  return {
+    filename: buildExportFilename(
+      reportType,
+      firstPage?.appliedFilters,
+      firstPage?.appliedFilters?.timezone || getApplicationTimezone()
+    ),
+    csv: serializeCsv(headers, rows),
+    rowCount: rows.length
   };
 };

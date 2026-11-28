@@ -2,7 +2,8 @@ import { Router } from 'express';
 import {
   getFuelEfficiencyReport,
   getOperatingCostsReport,
-  getVehiclePerformanceReport
+  getVehiclePerformanceReport,
+  exportReport
 } from '../controllers/reportController.js';
 import { authenticateToken } from '../middleware/authMiddleware.js';
 import { requirePermission, requireAnyPermission } from '../middleware/rbacMiddleware.js';
@@ -25,5 +26,6 @@ router.get(
   requirePermission(PERMISSIONS.FINANCE_READ),
   getVehiclePerformanceReport
 );
+router.get('/export', exportReport);
 
 export default router;

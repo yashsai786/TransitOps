@@ -129,7 +129,8 @@ apiRouter.get('/', (req, res) => {
       reports: {
         fuelEfficiency: 'GET /api/reports/fuel-efficiency?vehicleType=&vehicleId=&startDate=&endDate=&page=1&limit=20',
         operatingCosts: 'GET /api/reports/operating-costs?vehicleType=&vehicleId=&startDate=&endDate=&page=1&limit=20',
-        vehiclePerformance: 'GET /api/reports/vehicle-performance?vehicleType=&vehicleId=&startDate=&endDate=&page=1&limit=20'
+        vehiclePerformance: 'GET /api/reports/vehicle-performance?vehicleType=&vehicleId=&startDate=&endDate=&page=1&limit=20',
+        exportCsv: 'GET /api/reports/export?reportType=fuel-efficiency|operating-costs|vehicle-performance'
       }
     }
   });

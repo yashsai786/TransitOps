@@ -1,6 +1,8 @@
-import { BarChart3, RefreshCw, AlertTriangle } from 'lucide-react';
+import { useState, useRef } from 'react';
+import { BarChart3, RefreshCw, AlertTriangle, Download, Loader2 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth.js';
 import { useAnalytics } from '../hooks/useAnalytics.js';
+import { exportReport } from '../services/reportService.js';
 import { AnalyticsFilters } from '../components/reports/AnalyticsFilters.jsx';
 import { FinancialKpiCards } from '../components/reports/FinancialKpiCards.jsx';
 import { ReportDataQuality } from '../components/reports/ReportDataQuality.jsx';
@@ -26,6 +28,10 @@ const formatTimestamp = (value) => {
 export const AnalyticsPage = () => {
   const { hasPermission } = useAuth();
   const canViewFinance = hasPermission('finance:read');
+  const [exportType, setExportType] = useState('operating-costs');
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportError, setExportError] = useState(null);
+  const isExportingRef = useRef(false);
 
   const {
     filters,
@@ -63,10 +69,44 @@ export const AnalyticsPage = () => {
       ? `${filters.startDate} to ${filters.endDate}`
       : 'All Recorded History');
 
+  const handleExportCsv = async () => {
+    if (isExportingRef.current || dateValidationError) {
+      return;
+    }
+    isExportingRef.current = true;
+    setIsExporting(true);
+    setExportError(null);
+
+    try {
+      const sortByParam =
+        exportType === 'fuel-efficiency'
+          ? 'fuelEfficiency'
+          : exportType === 'vehicle-performance'
+            ? filters.sortBy
+            : filters.sortBy === 'roi' || filters.sortBy === 'actualRevenue' || filters.sortBy === 'acquisitionCost'
+              ? 'totalOperatingCost'
+              : filters.sortBy;
+
+      await exportReport(exportType, {
+        vehicleType: filters.vehicleType,
+        vehicleId: filters.vehicleId,
+        startDate: filters.startDate,
+        endDate: filters.endDate,
+        sortBy: sortByParam,
+        sortOrder: filters.sortOrder
+      });
+    } catch (err) {
+      setExportError(err?.message || 'Unable to export CSV report.');
+    } finally {
+      isExportingRef.current = false;
+      setIsExporting(false);
+    }
+  };
+
   return (
     <div className="space-y-8">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-3 border-b border-slate-800">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-3 border-b border-slate-800">
         <div>
           <div className="flex items-center gap-2">
             <BarChart3 className="w-5 h-5 text-sky-400" />
@@ -84,16 +124,75 @@ export const AnalyticsPage = () => {
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={refresh}
-          disabled={refreshing || Boolean(dateValidationError)}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-800 transition-colors disabled:opacity-50 self-start sm:self-auto"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-sky-400' : 'text-slate-400'}`} />
-          <span>{refreshing ? 'Refreshing...' : 'Refresh Reports'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
+          <div className="flex items-center gap-1.5 rounded-lg bg-slate-900 border border-slate-800 p-1">
+            <label htmlFor="analytics-export-type" className="sr-only">
+              Select CSV report type
+            </label>
+            <select
+              id="analytics-export-type"
+              value={exportType}
+              onChange={(e) => {
+                setExportType(e.target.value);
+                if (exportError) setExportError(null);
+              }}
+              disabled={isExporting}
+              className="bg-transparent px-2 py-1 text-xs text-slate-200 focus:outline-none"
+            >
+              <option value="fuel-efficiency" className="bg-slate-900">
+                Fuel Efficiency Report
+              </option>
+              <option value="operating-costs" className="bg-slate-900">
+                Operating Cost Report
+              </option>
+              {canViewFinance && (
+                <option value="vehicle-performance" className="bg-slate-900">
+                  Vehicle Performance Report
+                </option>
+              )}
+            </select>
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              disabled={isExporting || Boolean(dateValidationError)}
+              className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-md bg-sky-600 hover:bg-sky-500 text-white transition-colors disabled:opacity-50"
+            >
+              {isExporting ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
+              )}
+              <span>{isExporting ? 'Exporting...' : 'Export CSV'}</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={refresh}
+            disabled={refreshing || Boolean(dateValidationError)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-800 transition-colors disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-sky-400' : 'text-slate-400'}`} />
+            <span>{refreshing ? 'Refreshing...' : 'Refresh Reports'}</span>
+          </button>
+        </div>
       </div>
+
+      {exportError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-200 text-xs"
+        >
+          <span>CSV Export Failed: {exportError}</span>
+          <button
+            type="button"
+            onClick={() => setExportError(null)}
+            className="px-2 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/30 text-rose-100 font-medium shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Independent Partial Failure Notice */}
       {anyError && (fuelReport || costReport || perfReport) && (

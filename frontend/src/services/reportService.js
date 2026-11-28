@@ -49,3 +49,81 @@ export const getVehiclePerformance = async (queryParams = {}, config = {}) => {
   });
   return response.data?.data || null;
 };
+
+const parseFilenameFromHeader = (contentDisposition, fallbackName) => {
+  if (!contentDisposition || typeof contentDisposition !== 'string') {
+    return fallbackName;
+  }
+  const match = contentDisposition.match(/filename="?([^";]+)"?/i);
+  if (!match || !match[1]) {
+    return fallbackName;
+  }
+  const baseName = match[1].split(/[/\\]/).pop()?.trim();
+  return baseName || fallbackName;
+};
+
+/**
+ * Download a filtered report CSV via GET /api/reports/export using authenticated Axios Blob handling.
+ * Prevents JSON error payloads from being saved as CSV and revokes temporary object URLs.
+ */
+export const exportReport = async (reportType, queryParams = {}, config = {}) => {
+  try {
+    const response = await apiClient.get('/reports/export', {
+      ...config,
+      params: {
+        reportType,
+        ...buildReportParams(queryParams)
+      },
+      responseType: 'blob'
+    });
+
+    const contentType = String(response.headers?.['content-type'] || '').toLowerCase();
+    const blob = response.data instanceof Blob ? response.data : new Blob([response.data], { type: 'text/csv;charset=utf-8;' });
+
+    if (contentType.includes('application/json')) {
+      const text = await blob.text();
+      let message = 'Unable to export report.';
+      try {
+        const parsed = JSON.parse(text);
+        if (parsed?.message) message = parsed.message;
+      } catch {
+        // Ignore parse error and use default message
+      }
+      throw new Error(message);
+    }
+
+    const filename = parseFilenameFromHeader(
+      response.headers?.['content-disposition'],
+      `transitops-${reportType}.csv`
+    );
+
+    const objectUrl = URL.createObjectURL(blob);
+    try {
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.setAttribute('download', filename);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+
+    return { filename };
+  } catch (err) {
+    if (err?.response?.data instanceof Blob) {
+      try {
+        const text = await err.response.data.text();
+        const parsed = JSON.parse(text);
+        if (parsed?.message) {
+          throw new Error(parsed.message);
+        }
+      } catch (innerErr) {
+        if (innerErr instanceof Error && innerErr.message && innerErr !== err) {
+          throw innerErr;
+        }
+      }
+    }
+    throw err;
+  }
+};
