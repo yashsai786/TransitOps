@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { logger } from '../utils/logger.js';
+import { initializeRoles } from '../services/roleService.js';
 
 /**
  * Maps Mongoose readyState number to human-readable string
@@ -28,10 +29,18 @@ export const getDatabaseStatus = () => {
   };
 };
 
+let connectionPromise = null;
+let rolesInitialized = false;
+
 /**
- * Connect to MongoDB Atlas via Mongoose with resilient error handling
+ * Connect to MongoDB Atlas via Mongoose with resilient error handling and
+ * serverless-safe connection reuse across warm invocations.
  */
 export const connectDatabase = async () => {
+  if (mongoose.connection.readyState === 1) {
+    return true;
+  }
+
   const uri = process.env.MONGO_URI;
 
   if (
@@ -46,19 +55,35 @@ export const connectDatabase = async () => {
     return false;
   }
 
-  try {
-    logger.info('Attempting to connect to MongoDB Atlas...');
-    const conn = await mongoose.connect(uri, {
-      serverSelectionTimeoutMS: 5000 // fail fast if Atlas cluster is unreachable
-    });
-
-    logger.success(`MongoDB Connected successfully! Host: ${conn.connection.host}, DB: ${conn.connection.name}`);
-    return true;
-  } catch (error) {
-    logger.error('Failed to connect to MongoDB Atlas:', error.message);
-    logger.warn('Server will continue running, but database features will be unavailable until reconnected.');
-    return false;
+  if (connectionPromise) {
+    return connectionPromise;
   }
+
+  connectionPromise = (async () => {
+    try {
+      logger.info('Attempting to connect to MongoDB Atlas...');
+      const conn = await mongoose.connect(uri, {
+        serverSelectionTimeoutMS: 5000 // fail fast if Atlas cluster is unreachable
+      });
+
+      logger.success(`MongoDB Connected successfully! Host: ${conn.connection.host}, DB: ${conn.connection.name}`);
+      if (!rolesInitialized) {
+        await initializeRoles();
+        rolesInitialized = true;
+      }
+      return true;
+    } catch (error) {
+      logger.error('Failed to connect to MongoDB Atlas:', error.message);
+      logger.warn('Server will continue running, but database features will be unavailable until reconnected.');
+      return false;
+    } finally {
+      if (mongoose.connection.readyState !== 1) {
+        connectionPromise = null;
+      }
+    }
+  })();
+
+  return connectionPromise;
 };
 
 // Event listeners for Mongoose connection lifecycle

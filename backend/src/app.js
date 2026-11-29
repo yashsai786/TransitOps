@@ -4,6 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 
 import apiRouter from './routes/index.js';
+import { connectDatabase } from './config/db.js';
 import { requestContext } from './middleware/requestContext.js';
 import { requestLogger } from './middleware/requestLogger.js';
 import { notFoundHandler } from './middleware/notFoundHandler.js';
@@ -49,8 +50,19 @@ app.get('/', (req, res) => {
   res.redirect('/api');
 });
 
-// 6. API Routes
-app.use('/api', apiRouter);
+// 6. API Routes (ensure MongoDB connection is established in serverless/warm-start environments)
+app.use(
+  '/api',
+  async (req, res, next) => {
+    try {
+      await connectDatabase();
+    } catch {
+      // Graceful fallback handled by route/health checks
+    }
+    next();
+  },
+  apiRouter
+);
 
 // 7. 404 Handler for undefined routes
 app.use(notFoundHandler);
