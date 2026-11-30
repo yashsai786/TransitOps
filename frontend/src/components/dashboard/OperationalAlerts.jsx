@@ -123,7 +123,7 @@ export const OperationalAlerts = ({
       )}
 
       {!loading && !error && alerts.length > 0 && (
-        <div className="p-4 space-y-2.5">
+        <div className="p-4 space-y-2.5 max-h-96 overflow-y-auto">
           {alerts.map((alert) => {
             const style = SEVERITY_STYLE[alert.severity] || SEVERITY_STYLE.Information;
             const Icon = style.icon;

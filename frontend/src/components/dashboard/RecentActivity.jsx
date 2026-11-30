@@ -108,7 +108,7 @@ export const RecentActivity = ({
       )}
 
       {!loading && !error && activities.length > 0 && (
-        <ul className="divide-y divide-slate-800/70">
+        <ul className="divide-y divide-slate-800/70 max-h-96 overflow-y-auto">
           {activities.map((item) => {
             const config = ENTITY_CONFIG[item.entityType] || {
               icon: Activity,
