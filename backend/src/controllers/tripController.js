@@ -1,5 +1,6 @@
 import * as tripService from '../services/tripService.js';
 import { PERMISSIONS } from '../config/roles.js';
+import { getUserPermissions } from '../middleware/rbacMiddleware.js';
 import { AppError } from '../utils/AppError.js';
 import {
   validateTripId,
@@ -13,7 +14,7 @@ import {
 } from '../validators/tripValidator.js';
 
 const hasPermissionAny = (user, perms) => {
-  const userPerms = Array.isArray(user?.permissions) ? user.permissions : [];
+  const userPerms = getUserPermissions(user);
   return perms.some((p) => userPerms.includes(p));
 };
 

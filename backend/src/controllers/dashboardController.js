@@ -1,4 +1,5 @@
 import * as dashboardService from '../services/dashboardService.js';
+import { getUserPermissions } from '../middleware/rbacMiddleware.js';
 
 /**
  * GET /api/dashboard/overview
@@ -6,7 +7,7 @@ import * as dashboardService from '../services/dashboardService.js';
  */
 export const getDashboardOverview = async (req, res, next) => {
   try {
-    const userPermissions = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
+    const userPermissions = getUserPermissions(req.user);
     const overview = await dashboardService.getDashboardOverview(userPermissions, {
       vehicleType: req.query?.vehicleType,
       vehicleId: req.query?.vehicleId
@@ -27,7 +28,7 @@ export const getDashboardOverview = async (req, res, next) => {
  */
 export const getDashboardActivity = async (req, res, next) => {
   try {
-    const userPermissions = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
+    const userPermissions = getUserPermissions(req.user);
     const activity = await dashboardService.getDashboardActivity(
       userPermissions,
       req.query?.limit
@@ -49,7 +50,7 @@ export const getDashboardActivity = async (req, res, next) => {
  */
 export const getDashboardAlerts = async (req, res, next) => {
   try {
-    const userPermissions = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
+    const userPermissions = getUserPermissions(req.user);
     const alerts = await dashboardService.getDashboardAlerts(
       userPermissions,
       req.query?.limit
@@ -71,7 +72,7 @@ export const getDashboardAlerts = async (req, res, next) => {
  */
 export const getDashboardCharts = async (req, res, next) => {
   try {
-    const userPermissions = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
+    const userPermissions = getUserPermissions(req.user);
     const charts = await dashboardService.getDashboardCharts(userPermissions, {
       vehicleType: req.query?.vehicleType,
       vehicleId: req.query?.vehicleId,

@@ -1,4 +1,5 @@
 import * as reportService from '../services/reportService.js';
+import { getUserPermissions } from '../middleware/rbacMiddleware.js';
 
 /**
  * GET /api/reports/fuel-efficiency
@@ -7,7 +8,7 @@ import * as reportService from '../services/reportService.js';
  */
 export const getFuelEfficiencyReport = async (req, res, next) => {
   try {
-    const userPermissions = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
+    const userPermissions = getUserPermissions(req.user);
     const report = await reportService.getFuelEfficiencyReport(userPermissions, {
       vehicleId: req.query?.vehicleId,
       vehicleType: req.query?.vehicleType,
@@ -34,7 +35,7 @@ export const getFuelEfficiencyReport = async (req, res, next) => {
  */
 export const getOperatingCostsReport = async (req, res, next) => {
   try {
-    const userPermissions = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
+    const userPermissions = getUserPermissions(req.user);
     const report = await reportService.getOperatingCostsReport(userPermissions, {
       vehicleId: req.query?.vehicleId,
       vehicleType: req.query?.vehicleType,
@@ -62,7 +63,7 @@ export const getOperatingCostsReport = async (req, res, next) => {
  */
 export const getVehiclePerformanceReport = async (req, res, next) => {
   try {
-    const userPermissions = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
+    const userPermissions = getUserPermissions(req.user);
     const report = await reportService.getVehiclePerformanceReport(userPermissions, {
       vehicleId: req.query?.vehicleId,
       vehicleType: req.query?.vehicleType,
@@ -89,7 +90,7 @@ export const getVehiclePerformanceReport = async (req, res, next) => {
  */
 export const exportReport = async (req, res, next) => {
   try {
-    const userPermissions = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
+    const userPermissions = getUserPermissions(req.user);
     const { filename, csv } = await reportService.exportReportCsv(userPermissions, {
       reportType: req.query?.reportType,
       vehicleId: req.query?.vehicleId,
