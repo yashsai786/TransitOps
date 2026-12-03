@@ -94,6 +94,22 @@ export const AuthProvider = ({ children }) => {
     return unregister;
   }, [navigate, resetAuthState]);
 
+  // Synchronize logout across browser tabs when localStorage token is removed
+  useEffect(() => {
+    const handleStorageChange = (event) => {
+      if (event.key === 'transitops_token' && !event.newValue) {
+        resetAuthState({ preserveStoredToken: true });
+        const currentPath = pathnameRef.current;
+        if (currentPath !== '/login' && currentPath !== '/register') {
+          navigate('/login', { replace: true });
+        }
+      }
+    };
+
+    window.addEventListener('storage', handleStorageChange);
+    return () => window.removeEventListener('storage', handleStorageChange);
+  }, [navigate, resetAuthState]);
+
   // Restore and validate persisted session on application mount
   useEffect(() => {
     let isCancelled = false;

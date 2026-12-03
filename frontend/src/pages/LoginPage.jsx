@@ -16,8 +16,12 @@ const mapAuthErrorMessage = (error) => {
     return null;
   }
 
-  if (error.code === 'SESSION_EXPIRED' || error.code === 'TOKEN_EXPIRED') {
-    return 'Your session has expired. Please sign in again.';
+  if (error.code === 'SESSION_EXPIRED' || error.code === 'TOKEN_EXPIRED' || error.code === 'TOKEN_REVOKED' || error.code === 'TOKEN_INVALIDATED') {
+    return 'Your session has expired or been signed out. Please sign in again.';
+  }
+
+  if (error.code === 'RATE_LIMIT_EXCEEDED' || error.status === 429) {
+    return error.message || 'Too many failed login attempts. Please wait before trying again.';
   }
 
   if (error.isNetworkError || error.status === 0 || error.status >= 500) {

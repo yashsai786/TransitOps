@@ -1,12 +1,22 @@
+import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
 import Role from '../models/Role.js';
+import RevokedToken from '../models/RevokedToken.js';
+import { hashTokenId } from '../middleware/authMiddleware.js';
 import { ROLE_DEFINITIONS, ROLES } from '../config/roles.js';
 import { getUserPermissions } from '../middleware/rbacMiddleware.js';
 import { provisionFleetManager } from '../services/roleService.js';
 
 const JWT_DEFAULT_EXPIRY = '7d';
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MAX_EMAIL_LENGTH = 254;
+const MAX_NAME_LENGTH = 100;
+const MIN_PASSWORD_LENGTH = 8;
+const MAX_PASSWORD_LENGTH = 128;
+
+const isPlainObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
 /**
  * Retrieve JWT signing secret from environment variables without insecure hardcoded fallbacks.
@@ -28,12 +38,14 @@ const getJwtSecret = () => {
 const generateToken = (userId, email, roleName) => {
   const secret = getJwtSecret();
   const expiresIn = process.env.JWT_EXPIRES_IN || JWT_DEFAULT_EXPIRY;
+  const jti = crypto.randomUUID();
 
   return jwt.sign(
     {
       id: userId,
       email,
-      role: roleName
+      role: roleName,
+      jti
     },
     secret,
     { expiresIn }
@@ -46,10 +58,20 @@ const generateToken = (userId, email, roleName) => {
  */
 export const register = async (req, res, next) => {
   try {
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Request body must be a valid JSON object.'
+        }
+      });
+    }
+
     const { name, email, password } = req.body;
 
     // 1. Input Validation
-    if (!name || typeof name !== 'string' || name.trim().length === 0) {
+    if (typeof name !== 'string' || name.trim().length === 0) {
       return res.status(400).json({
         success: false,
         error: {
@@ -59,7 +81,17 @@ export const register = async (req, res, next) => {
       });
     }
 
-    if (!email || typeof email !== 'string' || email.trim().length === 0) {
+    if (name.trim().length > MAX_NAME_LENGTH) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: `Full name cannot exceed ${MAX_NAME_LENGTH} characters.`
+        }
+      });
+    }
+
+    if (typeof email !== 'string' || email.trim().length === 0) {
       return res.status(400).json({
         success: false,
         error: {
@@ -69,8 +101,7 @@ export const register = async (req, res, next) => {
       });
     }
 
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(email.trim())) {
+    if (email.trim().length > MAX_EMAIL_LENGTH || !EMAIL_REGEX.test(email.trim())) {
       return res.status(400).json({
         success: false,
         error: {
@@ -80,12 +111,22 @@ export const register = async (req, res, next) => {
       });
     }
 
-    if (!password || typeof password !== 'string' || password.length < 6) {
+    if (typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH) {
       return res.status(400).json({
         success: false,
         error: {
           code: 'VALIDATION_ERROR',
-          message: 'Password must be at least 6 characters long.'
+          message: `Password must be at least ${MIN_PASSWORD_LENGTH} characters long.`
+        }
+      });
+    }
+
+    if (password.length > MAX_PASSWORD_LENGTH) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: `Password cannot exceed ${MAX_PASSWORD_LENGTH} characters.`
         }
       });
     }
@@ -161,20 +202,56 @@ export const register = async (req, res, next) => {
  */
 export const login = async (req, res, next) => {
   try {
-    const { email, password } = req.body;
-
-    // 1. Input Validation
-    if (!email || !password) {
+    if (!isPlainObject(req.body)) {
       return res.status(400).json({
         success: false,
         error: {
           code: 'VALIDATION_ERROR',
-          message: 'Email and password are required.'
+          message: 'Request body must be a valid JSON object.'
         }
       });
     }
 
-    const normalizedEmail = email.toLowerCase().trim();
+    const { email, password } = req.body;
+
+    // 1. Strict Type & Format Validation (rejects objects, arrays, numbers, booleans, null)
+    if (
+      typeof email !== 'string' ||
+      email.trim().length === 0 ||
+      typeof password !== 'string' ||
+      password.length === 0
+    ) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Email and password must be non-empty strings.'
+        }
+      });
+    }
+
+    const trimmedEmail = email.trim();
+    if (trimmedEmail.length > MAX_EMAIL_LENGTH || !EMAIL_REGEX.test(trimmedEmail)) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Please provide a valid email address.'
+        }
+      });
+    }
+
+    if (password.length > MAX_PASSWORD_LENGTH) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: `Password cannot exceed ${MAX_PASSWORD_LENGTH} characters.`
+        }
+      });
+    }
+
+    const normalizedEmail = trimmedEmail.toLowerCase();
 
     // 2. Find user by email and populate assigned role
     const user = await User.findOne({ email: normalizedEmail }).populate('role');
@@ -281,11 +358,34 @@ export const getCurrentUser = async (req, res, next) => {
  * POST /api/auth/logout
  * Explains stateless JWT discarding semantics to client.
  */
-export const logout = (req, res) => {
-  res.status(200).json({
-    success: true,
-    message: 'Logout successful. Please discard the stored JWT on the client side.'
-  });
+export const logout = async (req, res, next) => {
+  try {
+    const jti = req.auth?.jti;
+    if (jti) {
+      const expiresAt = req.auth.exp
+        ? new Date(req.auth.exp * 1000)
+        : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+
+      await RevokedToken.findOneAndUpdate(
+        { tokenHash: hashTokenId(jti) },
+        {
+          $setOnInsert: {
+            tokenHash: hashTokenId(jti),
+            user: req.user._id,
+            expiresAt
+          }
+        },
+        { upsert: true }
+      );
+    }
+
+    res.status(200).json({
+      success: true,
+      message: 'Logout successful. Session token has been revoked.'
+    });
+  } catch (error) {
+    next(error);
+  }
 };
 
 /**
