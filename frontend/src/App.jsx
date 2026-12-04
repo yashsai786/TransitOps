@@ -1,4 +1,5 @@
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import { ThemeProvider } from './context/ThemeContext.jsx';
 import { HealthProvider } from './context/HealthContext.jsx';
 import { AuthProvider } from './context/AuthContext.jsx';
 import { ProtectedRoute } from './components/ProtectedRoute.jsx';
@@ -20,7 +21,8 @@ import { NotFoundPage } from './pages/NotFoundPage.jsx';
 
 function App() {
   return (
-    <HealthProvider>
+    <ThemeProvider>
+      <HealthProvider>
       <Router>
         <AuthProvider>
           <Routes>
@@ -140,6 +142,7 @@ function App() {
         </AuthProvider>
       </Router>
     </HealthProvider>
+    </ThemeProvider>
   );
 }
 

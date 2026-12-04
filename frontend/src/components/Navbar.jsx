@@ -10,10 +10,13 @@ import {
   LogOut,
   LogIn,
   ChevronDown,
-  ShieldCheck
+  ShieldCheck,
+  Sun,
+  Moon
 } from 'lucide-react';
 import { useHealth } from '../hooks/useHealth.js';
 import { useAuth } from '../hooks/useAuth.js';
+import { useTheme } from '../hooks/useTheme.js';
 import { getAuthorizedNavItems, isNavItemActive } from '../config/navigation.js';
 import { getAuthorizedLandingPath, getUserRole } from '../utils/permissions.js';
 import { getDashboardAlerts } from '../services/dashboardService.js';
@@ -63,6 +66,7 @@ export const Navbar = () => {
   const [navAlerts, setNavAlerts] = useState([]);
   const [navAlertCount, setNavAlertCount] = useState(0);
   const location = useLocation();
+  const { isLight, toggleTheme } = useTheme();
   const { data, error } = useHealth();
   const {
     user,
@@ -226,7 +230,7 @@ export const Navbar = () => {
                       key={item.id}
                       to={item.path}
                       aria-current={active ? 'page' : undefined}
-                      className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium transition-all duration-150 ${
+                      className={`inline-flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-full text-xs font-medium transition-all duration-150 whitespace-nowrap ${
                         active
                           ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30 shadow-sm'
                           : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
@@ -248,11 +252,23 @@ export const Navbar = () => {
                 {/* Quick Search */}
                 <button
                   type="button"
-                  className="flex items-center gap-2 text-xs text-slate-400 bg-slate-900 hover:bg-slate-850 hover:text-slate-200 border border-slate-800 px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
+                  title="Search fleet, trips... (⌘K)"
+                  className="flex items-center gap-1.5 text-xs text-slate-400 bg-slate-900 hover:bg-slate-850 hover:text-slate-200 border border-slate-800 px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
                 >
                   <Search className="w-3.5 h-3.5 text-slate-400" />
-                  <span>Search fleet, trips...</span>
+                  <span className="hidden 2xl:inline">Search fleet, trips...</span>
                   <kbd className="text-[10px] bg-slate-800 text-slate-400 px-1.5 py-0.5 rounded border border-slate-700">⌘K</kbd>
+                </button>
+
+                {/* Theme Toggle (Dark / Light) */}
+                <button
+                  type="button"
+                  onClick={toggleTheme}
+                  aria-label={isLight ? 'Switch to Dark Mode' : 'Switch to Light Mode'}
+                  title={isLight ? 'Switch to Dark Mode' : 'Switch to Light Mode'}
+                  className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-900 border border-transparent hover:border-slate-800 transition-colors"
+                >
+                  {isLight ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
                 </button>
 
                 {/* Operational Alerts */}
