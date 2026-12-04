@@ -1,0 +1,15 @@
+$kind: http-request
+url: "{{baseUrl}}/auth/manager-only"
+method: GET
+headers:
+  Authorization: Bearer {{token}}
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Dispatcher denied access to manager-only with 403', function () {
+        pm.response.to.have.status(403);
+        const json = pm.response.json();
+        pm.expect(json.error.code).to.eql('FORBIDDEN');
+      });
+    language: text/javascript
+order: 4000

@@ -1,0 +1,15 @@
+$kind: http-request
+url: "{{baseUrl}}/auth/manager-only?role=fleet_manager"
+method: GET
+headers:
+  Authorization: Bearer {{token}}
+queryParams:
+  role: fleet_manager
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Query role tampering still denied with 403', function () {
+        pm.response.to.have.status(403);
+      });
+    language: text/javascript
+order: 5000

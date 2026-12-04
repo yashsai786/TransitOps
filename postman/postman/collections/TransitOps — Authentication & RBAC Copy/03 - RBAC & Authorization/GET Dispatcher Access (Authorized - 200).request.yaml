@@ -1,0 +1,13 @@
+$kind: http-request
+url: "{{baseUrl}}/auth/dispatcher-access"
+method: GET
+headers:
+  Authorization: Bearer {{token}}
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Dispatcher access granted with 200', function () {
+        pm.response.to.have.status(200);
+      });
+    language: text/javascript
+order: 3000

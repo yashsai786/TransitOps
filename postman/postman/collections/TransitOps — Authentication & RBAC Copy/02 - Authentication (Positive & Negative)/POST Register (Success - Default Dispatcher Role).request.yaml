@@ -1,0 +1,29 @@
+$kind: http-request
+url: "{{baseUrl}}/auth/register"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: text
+  content: |-
+    {
+      "name": "Test Dispatcher",
+      "email": "{{testEmail}}",
+      "password": "{{testPassword}}"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 201', function () {
+        pm.response.to.have.status(201);
+      });
+      pm.test('Assigns safe dispatcher role and omits passwordHash', function () {
+        const json = pm.response.json();
+        pm.expect(json.success).to.eql(true);
+        pm.expect(json.data.user.role).to.eql('dispatcher');
+        pm.expect(json.data.user).to.not.have.property('passwordHash');
+        pm.expect(json.data.token).to.be.a('string');
+        pm.collectionVariables.set('token', json.data.token);
+      });
+    language: text/javascript
+order: 1000

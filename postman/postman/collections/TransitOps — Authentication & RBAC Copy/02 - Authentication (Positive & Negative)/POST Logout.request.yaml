@@ -1,0 +1,13 @@
+$kind: http-request
+url: "{{baseUrl}}/auth/logout"
+method: POST
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Logout returns 200', function () {
+        pm.response.to.have.status(200);
+        const json = pm.response.json();
+        pm.expect(json.success).to.eql(true);
+      });
+    language: text/javascript
+order: 12000

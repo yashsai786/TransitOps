@@ -1,0 +1,22 @@
+$kind: http-request
+url: "{{baseUrl}}/auth/login"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: text
+  content: |-
+    {
+      "email": "nonexistent.user@example.com",
+      "password": "{{testPassword}}"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Nonexistent account returns generic 401', function () {
+        pm.response.to.have.status(401);
+        const json = pm.response.json();
+        pm.expect(json.error.code).to.eql('INVALID_CREDENTIALS');
+      });
+    language: text/javascript
+order: 8000

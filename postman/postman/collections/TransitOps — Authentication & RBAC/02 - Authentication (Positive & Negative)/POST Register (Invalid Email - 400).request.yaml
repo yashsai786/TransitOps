@@ -1,0 +1,23 @@
+$kind: http-request
+url: "{{baseUrl}}/auth/register"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: text
+  content: |-
+    {
+      "name": "Invalid Email User",
+      "email": "not-an-email",
+      "password": "{{testPassword}}"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Invalid email rejected with 400', function () {
+        pm.response.to.have.status(400);
+        const json = pm.response.json();
+        pm.expect(json.error.code).to.eql('VALIDATION_ERROR');
+      });
+    language: text/javascript
+order: 3000

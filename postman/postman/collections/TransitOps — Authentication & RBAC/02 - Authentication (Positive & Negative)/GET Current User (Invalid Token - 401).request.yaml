@@ -1,0 +1,15 @@
+$kind: http-request
+url: "{{baseUrl}}/auth/me"
+method: GET
+headers:
+  Authorization: "{{bearer_token_0tpm}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Invalid token rejected with 401', function () {
+        pm.response.to.have.status(401);
+        const json = pm.response.json();
+        pm.expect(json.error.code).to.eql('INVALID_TOKEN');
+      });
+    language: text/javascript
+order: 11000

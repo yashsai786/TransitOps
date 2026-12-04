@@ -1,0 +1,11 @@
+$kind: http-request
+url: "{{baseUrl}}/auth/manager-only"
+method: GET
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Unauthenticated access returns 401 before RBAC 403', function () {
+        pm.response.to.have.status(401);
+      });
+    language: text/javascript
+order: 6000

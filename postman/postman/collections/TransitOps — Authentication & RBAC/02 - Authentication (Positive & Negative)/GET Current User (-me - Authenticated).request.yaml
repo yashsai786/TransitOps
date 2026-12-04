@@ -1,0 +1,17 @@
+$kind: http-request
+name: GET Current User (/me - Authenticated)
+url: "{{baseUrl}}/auth/me"
+method: GET
+headers:
+  Authorization: Bearer {{token}}
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Authenticated /me returns 200 without passwordHash', function () {
+        pm.response.to.have.status(200);
+        const json = pm.response.json();
+        pm.expect(json.data.user.email).to.eql(pm.collectionVariables.get('testEmail'));
+        pm.expect(json.data.user).to.not.have.property('passwordHash');
+      });
+    language: text/javascript
+order: 9000

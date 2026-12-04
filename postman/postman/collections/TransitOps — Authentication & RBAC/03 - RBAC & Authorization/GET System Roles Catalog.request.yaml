@@ -1,0 +1,15 @@
+$kind: http-request
+url: "{{baseUrl}}/auth/roles"
+method: GET
+headers:
+  Authorization: Bearer {{token}}
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Returns all 4 configured roles', function () {
+        pm.response.to.have.status(200);
+        const json = pm.response.json();
+        pm.expect(json.data.roles.length).to.eql(4);
+      });
+    language: text/javascript
+order: 2000

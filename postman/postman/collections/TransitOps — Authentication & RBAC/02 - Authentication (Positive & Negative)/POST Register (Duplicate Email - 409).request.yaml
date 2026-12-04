@@ -1,0 +1,24 @@
+$kind: http-request
+url: "{{baseUrl}}/auth/register"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: text
+  content: |-
+    {
+      "name": "Duplicate User",
+      "email": "{{testEmail}}",
+      "password": "{{testPassword}}"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Duplicate email rejected with 409', function () {
+        pm.response.to.have.status(409);
+        const json = pm.response.json();
+        pm.expect(json.success).to.eql(false);
+        pm.expect(json.error.code).to.eql('EMAIL_ALREADY_EXISTS');
+      });
+    language: text/javascript
+order: 2000
