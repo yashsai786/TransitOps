@@ -20,6 +20,10 @@ const mapRegisterErrorMessage = (error) => {
     return 'An account with this email address already exists. Please sign in or use a different email.';
   }
 
+  if (error.code === 'RATE_LIMIT_EXCEEDED' || error.status === 429) {
+    return error.message || 'Too many registration attempts. Please wait before trying again.';
+  }
+
   if (error.code === 'VALIDATION_ERROR' || error.status === 400) {
     return 'Please verify your details and ensure all fields meet the requirements.';
   }
@@ -79,8 +83,8 @@ export const RegisterPage = () => {
 
     if (!password) {
       errors.password = 'Password is required.';
-    } else if (password.length < 6) {
-      errors.password = 'Password must be at least 6 characters long.';
+    } else if (password.length < 8) {
+      errors.password = 'Password must be at least 8 characters long.';
     }
 
     if (!confirmPassword) {
@@ -308,7 +312,7 @@ export const RegisterPage = () => {
               onChange={handlePasswordChange}
               aria-invalid={Boolean(fieldErrors.password)}
               aria-describedby={fieldErrors.password ? 'password-error' : 'password-hint'}
-              placeholder="Minimum 6 characters"
+              placeholder="Minimum 8 characters"
               className={`w-full pl-10 pr-11 py-2.5 rounded-xl bg-slate-950/80 border text-sm text-white placeholder-slate-500 transition-colors focus:outline-none focus:ring-2 disabled:opacity-60 disabled:cursor-not-allowed ${
                 fieldErrors.password
                   ? 'border-rose-500/60 focus:border-rose-500 focus:ring-rose-500/25'
@@ -336,7 +340,7 @@ export const RegisterPage = () => {
             </p>
           ) : (
             <p id="password-hint" className="text-[11px] text-slate-500">
-              Must be at least 6 characters long.
+              Must be at least 8 characters long.
             </p>
           )}
         </div>

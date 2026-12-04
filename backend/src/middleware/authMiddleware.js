@@ -1,5 +1,14 @@
+import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
+import RevokedToken from '../models/RevokedToken.js';
+
+/**
+ * Derive a deterministic SHA-256 hex fingerprint for a token's jti claim.
+ */
+export const hashTokenId = (jti) => {
+  return crypto.createHash('sha256').update(String(jti)).digest('hex');
+};
 
 /**
  * Authentication Middleware: authenticateToken
@@ -63,6 +72,29 @@ export const authenticateToken = async (req, res, next) => {
       });
     }
 
+    if (!decoded?.jti || typeof decoded.jti !== 'string') {
+      return res.status(401).json({
+        success: false,
+        error: {
+          code: 'TOKEN_INVALIDATED',
+          message: 'Session token is outdated. Please sign in again.'
+        }
+      });
+    }
+
+    const isRevoked = await RevokedToken.exists({
+      tokenHash: hashTokenId(decoded.jti)
+    });
+    if (isRevoked) {
+      return res.status(401).json({
+        success: false,
+        error: {
+          code: 'TOKEN_REVOKED',
+          message: 'Authentication token has been revoked. Please sign in again.'
+        }
+      });
+    }
+
     // Verify user still exists in database and is active
     const user = await User.findById(decoded.id).populate('role');
 
@@ -86,8 +118,12 @@ export const authenticateToken = async (req, res, next) => {
       });
     }
 
-    // Attach authenticated user to request
+    // Attach authenticated user and session metadata to request
     req.user = user;
+    req.auth = {
+      jti: decoded.jti,
+      exp: decoded.exp
+    };
     next();
   } catch (error) {
     next(error);

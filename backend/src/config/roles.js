@@ -104,6 +104,7 @@ export const ROLE_DEFINITIONS = {
     description: 'Operational expenses, fuel accounting, maintenance costs, and ROI analytics',
     permissions: [
       PERMISSIONS.DASHBOARD_READ,
+      PERMISSIONS.VEHICLES_READ,
       PERMISSIONS.FINANCE_READ,
       PERMISSIONS.FUEL_READ,
       PERMISSIONS.FUEL_MANAGE,

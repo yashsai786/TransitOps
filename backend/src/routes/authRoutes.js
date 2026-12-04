@@ -12,17 +12,22 @@ import {
 } from '../controllers/authController.js';
 import { authenticateToken } from '../middleware/authMiddleware.js';
 import { requireRole, requirePermission } from '../middleware/rbacMiddleware.js';
+import {
+  loginRateLimiter,
+  registerRateLimiter,
+  provisionAdminRateLimiter
+} from '../middleware/rateLimitMiddleware.js';
 import { ROLES, PERMISSIONS } from '../config/roles.js';
 
 const router = Router();
 
-// Public authentication routes
-router.post('/register', register);
-router.post('/login', login);
-router.post('/logout', logout);
+// Public authentication routes (rate-limited)
+router.post('/register', registerRateLimiter, register);
+router.post('/login', loginRateLimiter, login);
+router.post('/logout', authenticateToken, logout);
 
-// Controlled administrative provisioning (requires ADMIN_PROVISION_SECRET)
-router.post('/provision-admin', provisionAdmin);
+// Controlled administrative provisioning (requires ADMIN_PROVISION_SECRET, rate-limited)
+router.post('/provision-admin', provisionAdminRateLimiter, provisionAdmin);
 
 // Protected user identity & permissions
 router.get('/me', authenticateToken, getCurrentUser);

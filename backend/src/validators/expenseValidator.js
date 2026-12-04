@@ -162,6 +162,9 @@ const validateAmount = (value) => {
   return rounded;
 };
 
+const ISO_DATE_ONLY_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
+const MAX_UTC_POSITIVE_OFFSET_MS = 14 * 60 * 60 * 1000;
+
 const validateExpenseDate = (value) => {
   if (typeof value !== 'string' && !(value instanceof Date)) {
     throw new AppError('Expense date must be a valid ISO date string.', 400, 'VALIDATION_ERROR');
@@ -169,6 +172,24 @@ const validateExpenseDate = (value) => {
   if (typeof value === 'string' && value.trim().length === 0) {
     throw new AppError('Expense date cannot be empty.', 400, 'VALIDATION_ERROR');
   }
+
+  if (typeof value === 'string' && ISO_DATE_ONLY_REGEX.test(value.trim())) {
+    const trimmed = value.trim();
+    const parsed = new Date(`${trimmed}T00:00:00.000Z`);
+    if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== trimmed) {
+      throw new AppError('Expense date must be a valid calendar date.', 400, 'VALIDATION_ERROR');
+    }
+    const maxLocalTodayUtc = new Date(Date.now() + MAX_UTC_POSITIVE_OFFSET_MS).toISOString().slice(0, 10);
+    if (trimmed > maxLocalTodayUtc) {
+      throw new AppError(
+        'Future-dated actual expenses are not permitted.',
+        400,
+        'FUTURE_DATE_NOT_ALLOWED'
+      );
+    }
+    return parsed;
+  }
+
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) {
     throw new AppError('Expense date must be a valid date.', 400, 'VALIDATION_ERROR');
