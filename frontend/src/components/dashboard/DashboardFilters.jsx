@@ -1,4 +1,4 @@
-import { Filter, RotateCcw, RefreshCw, Calendar, AlertCircle, Info } from 'lucide-react';
+import { Filter, RotateCcw, RefreshCw, Calendar, AlertCircle } from 'lucide-react';
 
 const VEHICLE_TYPE_FALLBACK = [
   'Truck',
@@ -217,14 +217,6 @@ export const DashboardFilters = ({
           <span>{dateValidationError}</span>
         </div>
       )}
-
-      {/* Scope Distinction Notice */}
-      <div className="flex items-start gap-2 text-[11px] text-slate-400 pt-1">
-        <Info className="w-3.5 h-3.5 text-sky-400 shrink-0 mt-0.5" />
-        <span>
-          Date range controls filter <strong className="text-slate-300 font-medium">historical trip activity</strong>. Fleet status, utilization, and vehicle type charts always reflect the <strong className="text-slate-300 font-medium">current snapshot</strong> (filtered by vehicle type/unit), while driver metrics remain global.
-        </span>
-      </div>
     </section>
   );
 };

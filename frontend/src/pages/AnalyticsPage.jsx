@@ -114,9 +114,7 @@ export const AnalyticsPage = () => {
               Analytics &amp; Financial Reports
             </h1>
           </div>
-          <p className="text-xs text-slate-400 mt-1">
-            Fleet-wide and vehicle-wise operating expenditure, fuel efficiency (km/L), cost per kilometre, and project ROI.
-          </p>
+          <p className="text-xs text-slate-400 mt-1" />
           {lastUpdated && (
             <p className="text-[11px] text-slate-500 mt-1 font-mono">
               Last updated: {formatTimestamp(lastUpdated)}

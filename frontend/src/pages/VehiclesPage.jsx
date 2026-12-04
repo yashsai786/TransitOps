@@ -329,9 +329,7 @@ export const VehiclesPage = () => {
       <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-800">
         <div>
           <h1 className="text-2xl font-bold text-white tracking-tight">Vehicle Registry</h1>
-          <p className="text-xs text-slate-400 mt-1">
-            Monitor registered fleet assets, load capacities, odometer readings, and operational readiness.
-          </p>
+
         </div>
 
         <div className="flex items-center gap-2.5">

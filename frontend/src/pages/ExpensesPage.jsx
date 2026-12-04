@@ -414,9 +414,7 @@ export const ExpensesPage = () => {
               Operational Expenses
             </h1>
           </div>
-          <p className="text-xs sm:text-sm text-slate-400 mt-1">
-            Track manual operational charges (tolls, insurance, permits, parking, fines) and read-only maintenance expenses in INR. Fuel purchases remain in Fuel Tracking.
-          </p>
+
         </div>
 
         <div className="flex items-center gap-2.5 self-start sm:self-auto">

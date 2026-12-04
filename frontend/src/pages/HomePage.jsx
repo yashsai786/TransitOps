@@ -257,9 +257,6 @@ export const HomePage = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-3 border-b border-slate-800">
         <div>
           <h1 className="text-2xl font-bold text-white tracking-tight">Operations Overview</h1>
-          <p className="text-xs text-slate-400 mt-1">
-            Fleet readiness, dispatch queues, driver availability, and maintenance snapshot.
-          </p>
           {lastUpdated && (
             <p className="text-[11px] text-slate-500 mt-1 font-mono">
               Last updated: {formatTimestamp(lastUpdated)}

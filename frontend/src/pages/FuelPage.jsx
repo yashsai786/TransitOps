@@ -344,9 +344,7 @@ export const FuelPage = () => {
               Fuel Tracking
             </h1>
           </div>
-          <p className="text-xs sm:text-sm text-slate-400 mt-1">
-            Record and audit actual fleet fuel purchases in INR across vehicles and optional trips.
-          </p>
+
         </div>
 
         <div className="flex items-center gap-2.5 self-start sm:self-auto">

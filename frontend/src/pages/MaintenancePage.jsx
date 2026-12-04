@@ -405,9 +405,7 @@ export const MaintenancePage = () => {
               Maintenance Management
             </h1>
           </div>
-          <p className="text-xs sm:text-sm text-slate-400 mt-1">
-            Monitor scheduled, active, and completed fleet servicing records and shop assignments.
-          </p>
+
         </div>
 
         <div className="flex items-center gap-2.5 self-start sm:self-auto">

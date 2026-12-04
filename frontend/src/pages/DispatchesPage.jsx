@@ -466,9 +466,7 @@ export const DispatchesPage = () => {
       <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-800">
         <div>
           <h1 className="text-2xl font-bold text-white tracking-tight">Dispatch Management</h1>
-          <p className="text-xs text-slate-400 mt-1">
-            Monitor fleet trip plans, vehicle and driver assignments, cargo loads, and dispatch statuses.
-          </p>
+
         </div>
 
         <div className="flex items-center gap-2.5">

@@ -1,5 +1,10 @@
 import { Truck, ShieldCheck, ExternalLink } from 'lucide-react';
 
+const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || '/api';
+const backendOrigin = apiBaseUrl.startsWith('http')
+  ? apiBaseUrl.replace(/\/api\/?$/, '')
+  : '';
+
 export const Footer = () => {
   return (
     <footer className="border-t border-slate-800/80 bg-slate-950 text-slate-400 py-8 mt-auto">
@@ -21,7 +26,7 @@ export const Footer = () => {
           {/* Quick SaaS Links */}
           <div className="flex flex-wrap items-center gap-6 text-xs text-slate-400">
             <a 
-              href="/api/health" 
+              href={`${backendOrigin}/api/health`}
               target="_blank" 
               rel="noreferrer"
               className="hover:text-slate-200 transition-colors inline-flex items-center gap-1"
@@ -29,7 +34,7 @@ export const Footer = () => {
               System Health <ExternalLink className="w-3 h-3 text-slate-500" />
             </a>
             <a 
-              href="/static/index.html" 
+              href={`${backendOrigin}/static/index.html`}
               target="_blank" 
               rel="noreferrer"
               className="hover:text-slate-200 transition-colors inline-flex items-center gap-1"
