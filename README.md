@@ -1,196 +1,245 @@
 # TransitOps — Smart Transport Operations Platform
 
-TransitOps is a modern fleet management and transport operations platform. It streamlines vehicle dispatching, driver compliance, preventative maintenance, route calculations, and operational expense tracking for commercial fleets.
+TransitOps is a full-stack MERN (MongoDB Atlas, Express.js, React.js, Node.js) fleet management and transport operations platform. It unifies vehicle registry management, driver licence compliance, OSRM-powered route planning, atomic trip dispatching, odometer synchronization, maintenance work orders, fuel & expense accounting, operational dashboards, financial ROI analytics, and CSV report exports behind centralized JWT + RBAC security.
 
 ---
 
-## 1. Features
+## 1. Project Overview
 
-- **Fleet Registry & Asset Tracking:** Comprehensive lifecycle management for commercial vehicles with unique registration indexing, payload capacity validation, odometer tracking, and real-time operational status (`Available`, `On Trip`, `In Shop`, `Retired`).
-- **Dispatch & Trip Lifecycle:** State-driven trip management (`Draft`, `Dispatched`, `Completed`, `Cancelled`) with automated vehicle and driver availability guards, payload weight verification, and double-dispatch prevention.
-- **Driver Management & Compliance:** Driver records with licence category tracking, expiration guards, safety rating history, and active duty assignments.
-- **Route Intelligence (OSRM Integration):** Real-time distance and estimated travel time calculations powered by OpenStreetMap routing services.
-- **Maintenance & Work Orders:** Automated vehicle state synchronization (`In Shop` during active maintenance) to prevent conflicting trip dispatches.
-- **Operational Cost & Fuel Accounting:** Fuel efficiency metrics, cost-per-kilometer tracking, and vehicle ROI reporting with CSV data export.
-- **Role-Based Access Control (RBAC):** Strict privilege separation across Fleet Managers, Dispatchers, Safety Officers, and Financial Analysts via signed JWT authentication and granular permissions.
+Commercial fleet operators often manage vehicles, drivers, dispatches, maintenance logs, and fuel/expense ledgers in disconnected spreadsheets. TransitOps replaces fragmented workflows with a single transactional platform that enforces operational safety rules (e.g., preventing dispatch of vehicles `In Shop` or drivers with expired licences) and financial consistency rules (e.g., preventing double-counting of maintenance expenses) at the database and API layers.
 
----
+## 2. Problem Statement
 
-## 2. Tech Stack
+Manual fleet coordination leads to:
 
-- **Frontend:** React, Tailwind CSS, React Router, Vite, Axios, Lucide Icons
-- **Backend:** Node.js, Express.js
-- **Database:** MongoDB Atlas, Mongoose
-- **Routing API:** OpenStreetMap / OSRM
-- **Authentication & Security:** JWT, bcryptjs, RBAC Middleware
+- Double-booking of vehicles or drivers across concurrent dispatches.
+- Dispatching vehicles undergoing maintenance or drivers with expired licences.
+- Inaccurate fuel efficiency and operating cost calculations caused by mixing purchased fuel with consumed fuel or duplicating maintenance expenses.
+- Lack of real-time operational visibility into fleet utilization, alerts, and vehicle-level ROI.
 
----
+## 3. Key Features
 
-## 3. Project Structure
+- **Authentication & Centralized RBAC:** JWT-based authentication (`bcryptjs` password hashing) with 4 standardized roles (`fleet_manager`, `dispatcher`, `safety_officer`, `financial_analyst`) and granular permission enforcement.
+- **Vehicle Registry:** Full CRUD, search, filtering, sorting, pagination, payload capacity tracking, odometer tracking, and lifecycle states (`Available`, `On Trip`, `In Shop`, `Retired`).
+- **Driver Management & Licence Compliance:** Driver onboarding, licence category tracking, automatic expiry status (`Valid`, `Expiring Soon`, `Expired`), safety scores, and dispatch eligibility checks.
+- **Interactive Route Planning:** Geocoding via OpenStreetMap Nominatim and road distance/duration/geometry calculation via OSRM, rendered on interactive Leaflet maps.
+- **Atomic Dispatch & Trip Lifecycle:** State-driven workflow (`Draft` → `Dispatched` → `Completed` / `Cancelled`) using MongoDB transactions to atomically lock/release vehicles and drivers and synchronize odometer readings.
+- **Maintenance Management & Expense Sync:** Work order lifecycle (`Scheduled` → `In Progress` → `Completed` / `Cancelled`) that automatically syncs vehicle `In Shop` status and creates linked `Expense` records (`sourceType: 'Maintenance'`) without duplication.
+- **Fuel & Operational Expense Tracking:** Independent `FuelLog` ledger (with `Idempotency-Key` support) and `Expense` ledger (`Toll`, `Insurance`, `Permit`, `Parking`, `Fine`, `Other`) with source ownership rules.
+- **Live Operational Dashboard:** Real-time KPIs, fleet filters, custom SVG charts (Fleet Status, Utilization, Vehicle Types, Trip Activity), actionable alerts, and recent activity feed.
+- **Financial Analytics & CSV Export:** Weighted fuel efficiency (`km/L`), operating cost breakdown, cost per kilometre, project-defined ROI, historical reconciliation checks, and formula-injection-safe UTF-8 CSV exports.
+
+## 4. Technology Stack
+
+| Layer                       | Technologies                                                                                   |
+| --------------------------- | ---------------------------------------------------------------------------------------------- |
+| **Frontend**          | React 18, Vite 6, React Router 7, Tailwind CSS 3, Axios, Lucide React, Leaflet & React-Leaflet |
+| **Backend**           | Node.js, Express.js 4, Mongoose 8                                                              |
+| **Database**          | MongoDB Atlas (with replica-set multi-document transactions)                                   |
+| **Auth & Security**   | JSON Web Tokens (`jsonwebtoken`), `bcryptjs`, centralized RBAC middleware                  |
+| **External APIs**     | OpenStreetMap Nominatim (geocoding), OSRM (road routing)                                       |
+| **Testing & Tooling** | Postman collections, ESLint, Git & GitHub                                                      |
+
+## 5. User Roles and Permissions
+
+| Role                        | Identifier            | Primary Scope                                                                                                         |
+| --------------------------- | --------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| **Fleet Manager**     | `fleet_manager`     | Full access across dashboard, vehicles, drivers, dispatches, maintenance, fuel, expenses, analytics, and CSV exports. |
+| **Dispatcher**        | `dispatcher`        | Dashboard, read-only vehicles/drivers, and full trip planning, dispatch, completion, and cancellation.                |
+| **Safety Officer**    | `safety_officer`    | Dashboard, read-only vehicles, and driver safety/licence compliance monitoring.                                       |
+| **Financial Analyst** | `financial_analyst` | Dashboard, fuel/expense ledgers, read-only maintenance, financial analytics, ROI, and CSV exports.                    |
+
+## 6. System Architecture
+
+![TransitOps System Architecture](<docs/diagrams/01-system-architecture — TransitOps System Architecture.png>)
 
 ```text
-transitops/
+[React + Vite SPA (Vercel)]
+        │  HTTPS / Axios (Bearer JWT + Idempotency-Key)
+        ▼
+[Express.js REST API (Vercel Serverless / Node)]
+  ├── Middleware: CORS -> requestContext -> requestLogger -> authenticateToken -> RBAC -> errorHandler
+  ├── Controllers & Validators -> Services (Transactions & Aggregations)
+  ├── External Services: Nominatim Geocoding & OSRM Routing
+  └── Mongoose ODM ──► [MongoDB Atlas Cluster]
+```
+
+## 7. Project Folder Structure
+
+```text
+TransitOps/
 ├── backend/
-│   ├── public/
-│   │   └── index.html             # Static assets
+│   ├── public/                     # Static health/landing assets
 │   ├── src/
-│   │   ├── config/
-│   │   │   ├── db.js              # Database connection
-│   │   │   └── roles.js           # Centralized roles & permissions
-│   │   ├── controllers/
-│   │   │   ├── authController.js  # Auth & RBAC controllers
-│   │   │   └── healthController.js # Health probe controller
-│   │   ├── middleware/
-│   │   │   ├── authMiddleware.js  # JWT verification middleware
-│   │   │   ├── rbacMiddleware.js  # Role & permission authorization middleware
-│   │   │   ├── requestContext.js  # Request context middleware
-│   │   │   ├── requestLogger.js   # HTTP logger
-│   │   │   ├── notFoundHandler.js # 404 handler
-│   │   │   └── errorHandler.js    # Global error handler
-│   │   ├── models/                # Mongoose schemas (User, Role, Vehicle, Driver, Trip, etc.)
-│   │   ├── routes/                # API routes (authRoutes, healthRoutes)
-│   │   ├── services/              # Business logic & role initialization
-│   │   ├── utils/
-│   │   │   └── logger.js          # Console logger
-│   │   ├── validators/            # Request validators
-│   │   ├── app.js                 # Express app configuration
-│   │   └── server.js              # Server entry point
+│   │   ├── config/                 # db.js (serverless-safe), roles.js
+│   │   ├── controllers/            # auth, health, vehicle, driver, trip, routing, maintenance, fuel, expense, dashboard, report
+│   │   ├── middleware/             # authMiddleware, rbacMiddleware, errorHandler, notFoundHandler, requestContext, requestLogger
+│   │   ├── models/                 # User, Role, Vehicle, Driver, Trip, MaintenanceLog, FuelLog, Expense
+│   │   ├── routes/                 # Modular Express routers + central index.js
+│   │   ├── scripts/                # reconcileMaintenanceExpenses.js
+│   │   ├── services/               # Business logic, MongoDB transactions & aggregations
+│   │   ├── utils/                  # AppError, csvExport, driverCompliance, logger
+│   │   ├── validators/             # Request payload & query validators
+│   │   ├── app.js                  # Express app, CORS & middleware pipeline
+│   │   └── server.js               # HTTP server entry point
 │   ├── .env.example
 │   └── package.json
 ├── frontend/
 │   ├── src/
-│   │   ├── components/            # Reusable UI components
-│   │   ├── context/               # React context
-│   │   ├── hooks/                 # Custom React hooks
-│   │   ├── layouts/               # Layout shells
-│   │   ├── pages/                 # Route pages
-│   │   ├── services/              # API services
-│   │   ├── App.jsx                # Router configuration
-│   │   ├── index.css              # Global styles
-│   │   └── main.jsx               # Entry point
+│   │   ├── components/             # Reusable UI, charts, forms, guards, Navbar
+│   │   ├── config/                 # navigation.js
+│   │   ├── context/                # AuthContext.jsx, HealthContext.jsx
+│   │   ├── hooks/                  # useAuth, useHealth, useDashboard, useAnalytics
+│   │   ├── layouts/                # MainLayout.jsx
+│   │   ├── pages/                  # HomePage, VehiclesPage, DriversPage, DispatchesPage, MaintenancePage, FuelPage, ExpensesPage, AnalyticsPage, LoginPage, RegisterPage
+│   │   ├── services/               # Axios api.js + module API clients
+│   │   ├── utils/                  # permissions.js
+│   │   ├── App.jsx
+│   │   └── main.jsx
+│   ├── vercel.json                 # SPA fallback rewrite
 │   ├── .env.example
-│   ├── index.html
-│   ├── tailwind.config.js
-│   ├── vite.config.js
 │   └── package.json
-├── .gitignore
-├── .env.example
-├── package.json
+├── docs/
+│   ├── diagrams/                   # Editable Mermaid UML sources
+│   ├── testing/                    # Module verification reports
+│   └── submission/                 # Academic report, compliance & deployment docs
+├── postman/                        # Postman collections per module
+├── package.json                    # Root concurrently scripts
 └── README.md
 ```
 
----
+## 8. Prerequisites
 
-## 4. Environment Variables
+- **Node.js** v18+ (tested on Node v24) and **npm**
+- **MongoDB Atlas** cluster (replica set required for multi-document transactions)
+- **Git**
 
-### Backend (`backend/.env`)
-Create `backend/.env` based on `backend/.env.example`:
-
-```env
-PORT=5000
-NODE_ENV=development
-MONGO_URI=mongodb+srv://<username>:<password>@<cluster>.mongodb.net/transitops?retryWrites=true&w=majority
-JWT_SECRET=your_secure_secret_key
-JWT_EXPIRES_IN=7d
-ADMIN_PROVISION_SECRET=your_secure_admin_provision_secret
-CORS_ORIGIN=http://localhost:5173
-GEOCODING_BASE_URL=https://nominatim.openstreetmap.org
-GEOCODING_USER_AGENT=TransitOps-FleetPlatform/1.0
-OSRM_BASE_URL=https://router.project-osrm.org
-```
-
-### Frontend (`frontend/.env`)
-Create `frontend/.env` based on `frontend/.env.example`:
-
-```env
-VITE_API_BASE_URL=http://localhost:5000/api
-```
-
-### Routing & Map Attribution
-- **Geocoding & Routing:** Location search uses OpenStreetMap Nominatim (`GEOCODING_BASE_URL`) and road route calculation uses OSRM (`OSRM_BASE_URL`). Both endpoints are configurable for self-hosted production instances; public demonstration servers have rate limits and no production SLA.
-- **Attribution & Limitations:** Map tiles and geocoding data are attributed to `© OpenStreetMap contributors`. OSRM routes use a standard driving profile and do not account for live traffic or heavy commercial truck restrictions (height, width, axle weight, hazmat, or permits). Manual distance planning remains available if external routing is unavailable.
-
----
-
-## 5. Role-Based Access Control (RBAC)
-
-TransitOps enforces centralized role-based authorization ensuring authenticated users access only their authorized operational resources.
-
-### Predefined Roles
-
-| Role | Identifier | Description | Key Permissions |
-|---|---|---|---|
-| **Fleet Manager** | `fleet_manager` | Executive operations authority | `dashboard:read`, `vehicles:manage`, `drivers:manage`, `maintenance:manage`, `trips:manage`, `reports:read`, `finance:read` |
-| **Dispatcher** | `dispatcher` | Fleet routing & dispatch | `dashboard:read`, `vehicles:read`, `drivers:read`, `trips:create`, `trips:dispatch`, `trips:update`, `trips:read` |
-| **Safety Officer** | `safety_officer` | Compliance & safety oversight | `dashboard:read`, `drivers:read`, `drivers:safety:read`, `drivers:compliance:read`, `compliance:read`, `vehicles:read` |
-| **Financial Analyst** | `financial_analyst` | Cost & fuel auditing | `dashboard:read`, `finance:read`, `fuel:read`, `expenses:read`, `maintenance:read`, `reports:read` |
-
-### Authorization Middleware Usage
-
-The authorization layer provides reusable middleware functions chained after `authenticateToken`:
-
-```javascript
-import { authenticateToken } from '../middleware/authMiddleware.js';
-import { requireRole, requirePermission } from '../middleware/rbacMiddleware.js';
-import { ROLES, PERMISSIONS } from '../config/roles.js';
-
-// Restrict route by role
-router.get('/executive-summary', authenticateToken, requireRole(ROLES.FLEET_MANAGER), controller);
-
-// Restrict route by granular permission
-router.post('/dispatch', authenticateToken, requirePermission(PERMISSIONS.TRIPS_DISPATCH), controller);
-```
-
-### Initial Administrator Provisioning
-
-To prevent unauthorized privilege elevation:
-- Standard public registration (`POST /api/auth/register`) assigns the safe default `dispatcher` role.
-- Initial Fleet Manager provisioning is controlled through `POST /api/auth/provision-admin` requiring the `ADMIN_PROVISION_SECRET` defined in `backend/.env`.
-
----
-
-## 6. Getting Started
-
-### Prerequisites
-- Node.js (v18+)
-- npm
-- MongoDB Atlas cluster
-
-### Installation
-From the root directory:
+## 9. Installation
 
 ```bash
+git clone https://github.com/yashsai786/TransitOps.git
+cd TransitOps
 npm run install:all
 ```
 
-### Running the App
-Start both backend and frontend concurrently:
+## 10. Environment-Variable Configuration
 
-```bash
-npm run dev
-```
+### Backend (`backend/.env` from `backend/.env.example`)
 
-- **Frontend:** [http://localhost:5173](http://localhost:5173)
-- **Backend API:** [http://localhost:5000](http://localhost:5000)
+| Variable                        | Required | Description                                         |
+| ------------------------------- | -------- | --------------------------------------------------- |
+| `PORT`                        | No       | Server port (default `5000`)                      |
+| `NODE_ENV`                    | Yes      | `development` or `production`                   |
+| `MONGO_URI`                   | Yes      | MongoDB Atlas connection string                     |
+| `JWT_SECRET`                  | Yes      | 32+ character signing secret                        |
+| `JWT_EXPIRES_IN`              | No       | Token lifetime (default `7d`)                     |
+| `ADMIN_PROVISION_SECRET`      | Optional | Secret for `POST /api/auth/provision-admin`       |
+| `CORS_ORIGIN`                 | Yes      | Comma-separated allowed frontend origins            |
+| `APP_TIMEZONE`                | No       | Timezone for compliance & reports (default `UTC`) |
+| `LICENSE_EXPIRY_WARNING_DAYS` | No       | Licence warning window in days (default `30`)     |
 
-### Running Services Separately
-- Backend only:
+### Frontend (`frontend/.env` from `frontend/.env.example`)
+
+| Variable              | Required   | Description                                                                 |
+| --------------------- | ---------- | --------------------------------------------------------------------------- |
+| `VITE_API_BASE_URL` | Production | Backend API base URL ending in `/api` (optional in dev due to Vite proxy) |
+
+## 11. Local Execution & Production Build
+
+- **Run Backend + Frontend together:**
   ```bash
-  npm run dev:backend
+  npm run dev
   ```
-- Frontend only:
+
+  - Frontend: `http://localhost:5173`
+  - Backend: `http://localhost:5000`
+- **Run separately:**
+  - `npm run dev:backend` / `npm run start:backend`
+  - `npm run dev:frontend`
+- **Lint & Production Build:**
   ```bash
-  npm run dev:frontend
+  npm run lint:frontend
+  npm run build:frontend
   ```
 
----
+## 12. REST API Endpoints
 
-## 7. Scripts
+All protected endpoints require `Authorization: Bearer <token>`.
 
-| Command | Description |
-|---|---|
-| `npm run dev` | Runs backend and frontend concurrently |
-| `npm run dev:backend` | Starts Express backend with hot-reload |
-| `npm run dev:frontend` | Starts Vite frontend dev server |
-| `npm run build:frontend` | Builds production frontend assets |
-| `npm run lint:frontend` | Runs ESLint on frontend code |
+### Health & Auth
+
+| Method   | Endpoint                      | Description                        | Auth / Permission |
+| -------- | ----------------------------- | ---------------------------------- | ----------------- |
+| `GET`  | `/api/health`               | Service and MongoDB status         | Public            |
+| `POST` | `/api/auth/register`        | Register dispatcher account        | Public            |
+| `POST` | `/api/auth/login`           | Authenticate and issue JWT         | Public            |
+| `GET`  | `/api/auth/me`              | Current user profile & permissions | JWT               |
+| `GET`  | `/api/auth/permissions`     | Caller permissions list            | JWT               |
+| `GET`  | `/api/auth/roles`           | Role definitions                   | JWT               |
+| `POST` | `/api/auth/provision-admin` | Bootstrap Fleet Manager            | Provision Secret  |
+
+### Vehicles, Drivers & Routing
+
+| Method             | Endpoint                     | Description                   | Permission                                           |
+| ------------------ | ---------------------------- | ----------------------------- | ---------------------------------------------------- |
+| `GET/POST`       | `/api/vehicles`            | List / register vehicles      | `vehicles:read` / `vehicles:manage`              |
+| `GET/PUT/DELETE` | `/api/vehicles/:id`        | Get / update / delete vehicle | `vehicles:read` / `vehicles:manage`              |
+| `PATCH`          | `/api/vehicles/:id/retire` | Retire vehicle                | `vehicles:manage`                                  |
+| `GET/POST`       | `/api/drivers`             | List / onboard drivers        | `drivers:read` / `drivers:manage`                |
+| `GET/PUT/DELETE` | `/api/drivers/:id`         | Get / update / delete driver  | `drivers:read` / `drivers:manage`                |
+| `PATCH`          | `/api/drivers/:id/status`  | Update driver status          | `drivers:manage`                                   |
+| `GET`            | `/api/routing/geocode`     | Geocode location query        | `trips:read` / `trips:create` / `trips:manage` |
+| `POST`           | `/api/routing/calculate`   | Calculate OSRM route          | `trips:read` / `trips:create` / `trips:manage` |
+
+### Trips & Maintenance
+
+| Method       | Endpoint                          | Description                            | Permission                                           |
+| ------------ | --------------------------------- | -------------------------------------- | ---------------------------------------------------- |
+| `GET/POST` | `/api/trips`                    | List / create Draft trips              | `trips:read` / `trips:create` / `trips:manage` |
+| `GET`      | `/api/trips/eligible-vehicles`  | Vehicles eligible for dispatch         | `trips:read` / `trips:create` / `trips:manage` |
+| `GET`      | `/api/trips/eligible-drivers`   | Compliant eligible drivers             | `trips:read` / `trips:create` / `trips:manage` |
+| `PATCH`    | `/api/trips/:id/dispatch`       | Atomic dispatch                        | `trips:dispatch` / `trips:manage`                |
+| `PATCH`    | `/api/trips/:id/complete`       | Atomic completion & odometer sync      | `trips:update` / `trips:manage`                  |
+| `PATCH`    | `/api/trips/:id/cancel`         | Cancel trip & release resources        | `trips:update` / `trips:manage`                  |
+| `GET/POST` | `/api/maintenance`              | List / schedule maintenance            | `maintenance:read` / `maintenance:manage`        |
+| `PATCH`    | `/api/maintenance/:id/start`    | Start order & mark vehicle `In Shop` | `maintenance:manage`                               |
+| `PATCH`    | `/api/maintenance/:id/complete` | Complete order & sync Expense          | `maintenance:manage`                               |
+| `PATCH`    | `/api/maintenance/:id/cancel`   | Cancel order & release vehicle         | `maintenance:manage`                               |
+
+### Fuel, Expenses, Dashboard & Reports
+
+| Method       | Endpoint                             | Description                        | Permission                                                 |
+| ------------ | ------------------------------------ | ---------------------------------- | ---------------------------------------------------------- |
+| `GET/POST` | `/api/fuel`                        | List / record fuel purchases       | `fuel:read` / `fuel:manage` / `finance:read`         |
+| `GET/POST` | `/api/expenses`                    | List / record operational expenses | `expenses:read` / `expenses:manage` / `finance:read` |
+| `GET`      | `/api/dashboard/overview`          | Filtered operational KPIs          | `dashboard:read`                                         |
+| `GET`      | `/api/dashboard/activity`          | Recent activity feed               | `dashboard:read`                                         |
+| `GET`      | `/api/dashboard/alerts`            | Actionable operational alerts      | `dashboard:read`                                         |
+| `GET`      | `/api/dashboard/charts`            | Fleet & trip trend chart datasets  | `dashboard:read`                                         |
+| `GET`      | `/api/reports/fuel-efficiency`     | Weighted km/L efficiency report    | `reports:read`                                           |
+| `GET`      | `/api/reports/operating-costs`     | Expenditure breakdown & cost/km    | `reports:read` + finance/expense/fuel read               |
+| `GET`      | `/api/reports/vehicle-performance` | Vehicle & fleet ROI report         | `reports:read` + `finance:read`                        |
+| `GET`      | `/api/reports/export`              | Sanitized UTF-8 CSV download       | `reports:read` (+ report-specific perms)                 |
+
+## 13. Business Rules & Automated Workflows
+
+- **Dispatch Eligibility:** Rejects retired/in-shop/on-trip vehicles, suspended/off-duty/expired-licence drivers, and cargo exceeding `vehicle.maxLoadCapacity`.
+- **Odometer Synchronization:** Trip completion updates `vehicle.odometer = finalOdometer` and computes `actualDistance = finalOdometer - initialOdometer`.
+- **Financial Source Ownership:** `FuelLog` is authoritative for fuel expenditure; `Expense` (`sourceType: 'Maintenance'`) is authoritative for maintenance expenditure; legacy `Fuel` or unlinked `Maintenance` expenses are excluded from verified totals and flagged for reconciliation.
+- **Weighted Metrics:** Fuel efficiency (`totalDistance / totalFuelConsumed`) and fleet ROI (`((Revenue - Fuel - Maintenance) / AcquisitionCost) × 100`) are aggregated from totals, never averaged across ratios.
+
+## 14. Testing Instructions
+
+Postman collections are provided under `postman/` (`TransitOps-Auth-RBAC`, `TransitOps-Vehicles`, `TransitOps-Drivers`, `TransitOps-Trips`, `TransitOps-Routing`, `TransitOps-Maintenance`, `TransitOps-Finance`, `TransitOps-Dashboard`, `TransitOps-Reports`), with verification reports under `docs/testing/`.
+
+## 15. Deployment & Repository
+
+- **GitHub Repository:** `https://github.com/yashsai786/TransitOps`
+- **Deployed Frontend:** `https://saitransitops.vercel.app` (and `https://transit-ops-bo95.vercel.app`)
+- **Deployed Backend:** `https://transit-ops-snowy.vercel.app` (`/api/health`)
+
+## 16. Limitations & Future Enhancements
+
+- Historical daily fleet utilization snapshots are not stored; the dashboard reports current utilization alongside historical trip activity.
+- Legacy unlinked `Expense` records require manual review via `backend/src/scripts/reconcileMaintenanceExpenses.js`.
+- Future enhancements include automated scheduled PDF/email digests and real-time WebSocket telemetry.
